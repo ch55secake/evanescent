@@ -36,6 +36,9 @@ its requests. Never supply administrator credentials. Prefer a short-lived
 identity or kubeconfig from your platform. Do not switch to
 `pull_request_target` to grant credentials to fork builds.
 
-The URLs are advertised routes, not HTTP health checks. DNS, TLS, and Ingress
-must already work for the cluster. Check the application's own health in a
-separate step if needed.
+The URLs are advertised routes, not HTTP health checks. For a reachability
+check from the Actions runner, set `health_domain` to your trusted preview DNS
+suffix (for example, `preview.example.com`). The job fetches the first reported
+URL under the environment's namespace and that suffix, without following
+redirects. The comment reports the HTTP result separately from Helm readiness.
+DNS, TLS, and Ingress must already work for the cluster.

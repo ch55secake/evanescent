@@ -18,6 +18,9 @@ on:
         description: Maximum lifetime from the environment request's creation
         type: number
         default: 86400
+      health_domain:
+        description: Optional trusted preview DNS suffix for an HTTP check
+        type: string
     secrets:
       preview_kubeconfig:
         description: Kubeconfig restricted to preview requests in evanescent-system
@@ -50,6 +53,7 @@ jobs:
           IMAGE: ${{ inputs.image }}
           IMAGE_VALUE: ${{ inputs.image_value }}
           TTL: ${{ inputs.ttl_seconds }}
+          HEALTH_DOMAIN: ${{ inputs.health_domain }}
         run: |
           set -euo pipefail
           [[ "$PR" =~ ^[0-9]+$ && "$REPO_ID" =~ ^[0-9]+$ ]]
@@ -60,9 +64,12 @@ jobs:
           current() {
             gh api "repos/$REPO/pulls/$PR"
           }
-          still_current() {
-            current | jq -e --arg sha "$HEAD_SHA" --arg id "$REPO_ID" \
-              '.state == "open" and .head.sha == $sha and (.head.repo.id | tostring) == $id' >/dev/null
+          require_current() {
+            local result
+            result="$(current)"
+            jq -e --arg sha "$HEAD_SHA" --arg id "$REPO_ID" \
+              '.state == "open" and .head.sha == $sha and (.head.repo.id | tostring) == $id' \
+              <<< "$result" >/dev/null || exit 0
           }
           comment() {
             local id
@@ -86,12 +93,13 @@ jobs:
           }
 
           if [[ "$EVENT_ACTION" == closed ]]; then
-            current | jq -e '.state == "closed"' >/dev/null || exit 0
+            result="$(current)"
+            jq -e '.state == "closed"' <<< "$result" >/dev/null || exit 0
             kube delete ephemeralenvironment "$name" --ignore-not-found --wait=false
             comment "$marker"$'\nPreview cleanup requested.'
             exit 0
           fi
-          still_current || exit 0
+          require_current
           [[ "$TEMPLATE" =~ ^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$ ]]
           [[ "$IMAGE" =~ ^[a-zA-Z0-9._:/-]+@sha256:[0-9a-f]{64}$ ]]
           [[ "$IMAGE_VALUE" =~ ^[a-zA-Z0-9_-]+(\.[a-zA-Z0-9_-]+)*$ ]]
@@ -116,12 +124,33 @@ jobs:
             if [[ "$reason" == ReleaseReady ]]; then
               urls="$(jq -r '[(.status.stack.previewUrls // [])[] |
                 select(test("^https?://[a-z0-9.-]+/[a-zA-Z0-9/._~-]*$"))][0:10] | .[]' <<< "$env")"
-              still_current || exit 0
-              body="$marker"$'\nHelm reports the preview ready. HTTP reachability is not checked.'
+              require_current
+              body="$marker"$'\nHelm reports the preview ready.'
               if [[ -n "$urls" ]]; then
                 body+=$'\n\n'"$urls"
               else
                 body+=$'\n\nNo Ingress URLs were reported.'
+              fi
+              if [[ -n "$HEALTH_DOMAIN" ]]; then
+                namespace="$(jq -er '.status.namespace | select(test("^evanescent-[a-f0-9-]+$"))' <<< "$env")"
+                [[ "$HEALTH_DOMAIN" =~ ^[a-z0-9]+([.-][a-z0-9]+)+$ ]]
+                base="$namespace.$HEALTH_DOMAIN"
+                target="$(jq -Rn --arg base "$base" '[inputs
+                  | capture("^https?://(?<host>[a-z0-9.-]+)/") as $url
+                  | select($url.host == $base or ($url.host | endswith("." + $base)))][0] // empty' <<< "$urls")"
+                if [[ -z "$target" ]]; then
+                  comment "$body"$'\n\nHTTP check not run: no Ingress URL matches the configured preview domain.'
+                  exit 1
+                fi
+                response="$(curl --silent --show-error --output /dev/null --write-out '%{http_code}' \
+                  --proto '=http,https' --max-time 10 --retry 2 -- "$target")" || response=000
+                if [[ "$response" != 2[0-9][0-9] ]]; then
+                  comment "$body"$'\n\nHTTP check did not return 2xx.'
+                  exit 1
+                fi
+                body+=$'\n\nHTTP check passed for '"$target"
+              else
+                body+=$'\n\nHTTP reachability was not checked.'
               fi
               comment "$body"
               exit 0
@@ -129,6 +158,6 @@ jobs:
             [[ "$reason" != TemplateRejected && "$reason" != UnmanagedRelease ]] || break
             sleep 5
           done
-          still_current || exit 0
+          require_current
           comment "$marker"$'\nPreview did not become ready. Operator status: '"$reason"
           exit 1

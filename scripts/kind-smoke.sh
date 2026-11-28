@@ -174,7 +174,7 @@ port_forward 5000 -n "$system_namespace" service/smoke-registry
 env_kubectl exec "$deployment" -- cat /usr/local/bin/helm > "$workdir/helm"
 chmod +x "$workdir/helm"
 "$workdir/helm" package scripts/fixtures/web --destination "$workdir"
-push_output="$("$workdir/helm" push --plain-http "$workdir/web-0.2.0.tgz" \
+push_output="$("$workdir/helm" push --plain-http "$workdir/web-0.2.1.tgz" \
   "oci://127.0.0.1:$forwarded_port/smoke" 2>&1)"
 chart_digest="$(sed -n 's/^Digest: //p' <<<"$push_output")"
 [[ "$chart_digest" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "$push_output" >&2; exit 1; }
@@ -199,35 +199,42 @@ cat > "$workdir/catalog.json" <<EOF
     "chart": "oci://smoke-registry.$system_namespace.svc:5000/smoke/web@$chart_digest",
     "plainHttp": true,
     "imageRepositories": {"image": "docker.io/library/nginx"},
-    "replicaLimits": {"replicaCount": 2}
+    "replicaLimits": {"replicaCount": 2},
+    "stringChoices": {"message": ["preview"]}
   }
 }
 EOF
-env_kubectl create configmap evanescent-chart-catalog --from-file="$workdir/catalog.json"
-env_kubectl rollout restart "$deployment"
-env_kubectl rollout status "$deployment" --timeout=90s
-
 kubectl apply -f examples/chart-environment.yaml
 environment=ephemeralenvironment/demo-web
+env_kubectl patch "$environment" --type=merge -p '{"spec":{"values":{"strings":{"message":"preview"}}}}'
+env_kubectl wait --for='jsonpath={.status.stack.reason}=TemplateRejected' --timeout=60s "$environment"
+env_kubectl create configmap evanescent-chart-catalog --from-file="$workdir/catalog.json"
 namespace="evanescent-$(env_kubectl get "$environment" -o jsonpath='{.metadata.uid}')"
 env_kubectl wait --for='jsonpath={.status.stack.ready}=true' --timeout=180s "$environment"
 [[ "$(env_kubectl get "$environment" -o jsonpath='{.status.stack.releaseRevision}')" == 1 ]]
 kubectl -n "$namespace" rollout status deployment/web --timeout=90s
 [[ "$(kubectl -n "$namespace" get deployment/web -o jsonpath='{.status.readyReplicas}')" == 2 ]]
+[[ "$(kubectl -n "$namespace" get deployment/web -o jsonpath='{.spec.template.spec.containers[0].env[?(@.name=="WEB_MESSAGE")].value}')" == preview ]]
 uid="$(kubectl -n "$namespace" get deployment/web -o jsonpath='{.metadata.uid}')"
 
 # Clear status so the new operator pod must recover it from the same release.
 namespace_uid="$(kubectl get namespace "$namespace" -o jsonpath='{.metadata.uid}')"
+holder="$(env_kubectl get lease evanescent-controller -o jsonpath='{.spec.holderIdentity}')"
+[[ -n "$holder" ]]
 env_kubectl scale "$deployment" --replicas=0
 env_kubectl wait --for=delete --timeout=90s pod -l "$selector"
 env_kubectl patch "$environment" --subresource=status --type=merge -p '{"status":null}'
-env_kubectl scale "$deployment" --replicas=1
+env_kubectl scale "$deployment" --replicas=2
 env_kubectl rollout status "$deployment" --timeout=90s
 env_kubectl wait --for='jsonpath={.status.stack.ready}=true' --timeout=60s "$environment"
+[[ "$(env_kubectl get lease evanescent-controller -o jsonpath='{.spec.holderIdentity}')" != "$holder" ]]
 [[ "$(env_kubectl get "$environment" -o jsonpath='{.status.stack.releaseRevision}')" == 1 ]]
 [[ "$(kubectl get namespace "$namespace" -o jsonpath='{.metadata.uid}')" == "$namespace_uid" ]]
 
 host="$namespace.preview.example.com"
+[[ "$(env_kubectl get "$environment" -o jsonpath='{.status.stack.previewUrls[0]}')" == "http://$host/" ]]
+env_kubectl wait --for=create --timeout=15s events.events.k8s.io \
+  --field-selector "regarding.name=demo-web,reason=ReleaseReady"
 curl --fail --silent --show-error --retry 15 --retry-all-errors --retry-delay 1 --max-time 5 \
   --header "Host: $host" "$preview/" | grep -F 'Welcome to nginx!'
 
@@ -285,8 +292,7 @@ kubectl -n "$namespace" rollout status deployment/web --timeout=90s
 
 # Cleanup uses the stored release even if the catalog entry is removed.
 env_kubectl delete configmap evanescent-chart-catalog
-env_kubectl rollout restart "$deployment"
-env_kubectl rollout status "$deployment" --timeout=90s
+env_kubectl wait --for='jsonpath={.status.stack.reason}=TemplateRejected' --timeout=60s "$environment"
 expire_release
 
 status=
@@ -306,7 +312,7 @@ env_kubectl wait --for='jsonpath={.status.namespace}' --timeout=60s "$environmen
 namespace="$(env_kubectl get "$environment" -o jsonpath='{.status.namespace}')"
 kubectl -n "$namespace" create rolebinding evanescent-helm \
   --clusterrole=evanescent-helm --serviceaccount="$system_namespace:evanescent"
-"$workdir/helm" install evanescent "$workdir/web-0.2.0.tgz" --namespace "$namespace" \
+"$workdir/helm" install evanescent "$workdir/web-0.2.1.tgz" --namespace "$namespace" \
   --wait=legacy --timeout=90s --hide-notes
 env_kubectl wait --for='jsonpath={.status.stack.reason}=UnmanagedRelease' --timeout=60s "$environment"
 expire_release

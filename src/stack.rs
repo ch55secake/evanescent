@@ -6,7 +6,7 @@ use kube::{
 };
 use thiserror::Error;
 
-use crate::{catalog, helm};
+use crate::{catalog, helm, routes};
 
 const ROLE: &str = "evanescent-helm";
 
@@ -26,8 +26,10 @@ impl Error {
     pub fn reason(&self) -> StackReason {
         match self {
             Self::Helm(helm::Error::Pending) => StackReason::ReleasePending,
+            Self::Catalog(catalog::Error::Kubernetes(_)) => StackReason::ReconcileFailed,
             Self::Catalog(_) => StackReason::TemplateRejected,
             Self::Helm(helm::Error::UnmanagedRelease) => StackReason::UnmanagedRelease,
+            Self::Helm(_) => StackReason::HelmFailed,
             _ => StackReason::ReconcileFailed,
         }
     }
@@ -39,8 +41,9 @@ pub async fn reconcile(
     control_namespace: &str,
     release: catalog::Release<'_>,
     generation: i64,
+    recover_revision: Option<i32>,
 ) -> Result<StackStatus, Error> {
-    ensure_access(client, namespace, control_namespace).await?;
+    ensure_access(client.clone(), namespace, control_namespace).await?;
     let mut args = Vec::new();
     if release.plain_http {
         args.push("--plain-http");
@@ -48,12 +51,21 @@ pub async fn reconcile(
     for value in &release.overrides {
         args.extend(["--set-json", value.as_str()]);
     }
-    let revision = helm::deploy(namespace, release.chart, &release.description, &args).await?;
+    let revision = helm::deploy(
+        namespace,
+        release.chart,
+        &release.description,
+        &args,
+        recover_revision,
+    )
+    .await?;
+    let preview_urls = routes::preview_urls(client, namespace).await?;
     Ok(StackStatus {
         observed_generation: generation,
         ready: true,
         reason: StackReason::ReleaseReady,
         release_revision: Some(revision),
+        preview_urls,
     })
 }
 

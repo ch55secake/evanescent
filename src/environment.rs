@@ -42,7 +42,7 @@ pub struct EphemeralEnvironmentSpec {
     pub ttl_seconds: Option<i32>,
 }
 
-/// Digest image and replica count overrides, keyed by Helm values paths.
+/// Approved overrides keyed by Helm values paths.
 #[derive(Clone, Debug, Default, Deserialize, JsonSchema, Serialize)]
 pub struct ChartValues {
     /// Image references pinned to SHA-256 digests.
@@ -51,6 +51,9 @@ pub struct ChartValues {
     /// Replica counts bounded by the administrator's template rules.
     #[serde(default)]
     pub replicas: BTreeMap<String, i32>,
+    /// String values selected from administrator-approved choices.
+    #[serde(default)]
+    pub strings: BTreeMap<String, String>,
 }
 
 /// The namespace allocated to this environment.
@@ -77,17 +80,22 @@ pub struct StackStatus {
     pub reason: StackReason,
     /// Revision of the release, when known.
     pub release_revision: Option<i32>,
+    /// URLs declared by the release's Ingresses, not reachability checks.
+    #[serde(default)]
+    pub preview_urls: Vec<String>,
 }
 
 /// Outcomes of a stack reconciliation.
 #[derive(Clone, Copy, Debug, Deserialize, JsonSchema, PartialEq, Serialize)]
 pub enum StackReason {
-    /// The desired release is deployed and its workloads are available.
+    /// The desired release passed Helm's readiness checks.
     ReleaseReady,
     /// The release is deployed but one or more workloads are unavailable.
     WorkloadsNotReady,
-    /// The Kubernetes API or Helm returned an error.
+    /// The Kubernetes API returned an error.
     ReconcileFailed,
+    /// A Helm command failed.
+    HelmFailed,
     /// The template or its requested values are absent from the catalog.
     TemplateRejected,
     /// A release from outside the chart catalog is awaiting cleanup.

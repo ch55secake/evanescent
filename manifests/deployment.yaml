@@ -25,12 +25,10 @@ spec:
           image: evanescent:dev
           imagePullPolicy: IfNotPresent
           env:
-            - name: EVANESCENT_CHART_CATALOG
+            - name: EVANESCENT_POD_UID
               valueFrom:
-                configMapKeyRef:
-                  name: evanescent-chart-catalog
-                  key: catalog.json
-                  optional: true
+                fieldRef:
+                  fieldPath: metadata.uid
           securityContext:
             allowPrivilegeEscalation: false
             capabilities:

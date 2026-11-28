@@ -33,8 +33,13 @@ kubectl set image --local -f manifests/deployment.yaml \
 kubectl -n evanescent-system rollout status deployment/evanescent --timeout=90s
 ```
 
-Run one controller replica; there is no leader election. Delete all environment
-requests and wait for cleanup before uninstalling the operator.
+Controller replicas elect a leader using the `evanescent-controller` Lease.
+Apply the updated RBAC manifests before upgrading from a release without leader
+election, and do not delete the Lease while controllers are running. To run a
+standby, scale the Deployment to two replicas. Only the leader reconciles;
+failover can take about 24 seconds after the last observed renewal.
+
+Delete all environment requests and wait for cleanup before uninstalling the operator.
 
 ## Install locally with kind
 

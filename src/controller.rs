@@ -5,7 +5,9 @@ use evanescent::environment::{
 };
 use futures::StreamExt;
 use k8s_openapi::{
-    api::core::v1::Namespace, apimachinery::pkg::apis::meta::v1::Time, jiff::Timestamp,
+    api::core::v1::{ConfigMap, Namespace},
+    apimachinery::pkg::apis::meta::v1::Time,
+    jiff::Timestamp,
 };
 use kube::{
     Api, Client, ResourceExt,
@@ -13,6 +15,7 @@ use kube::{
     runtime::{
         Controller,
         controller::{Action, Config, Error as ControllerError},
+        events::{Recorder, Reporter},
         finalizer::{self, Event, finalizer},
         watcher,
     },
@@ -20,16 +23,18 @@ use kube::{
 use serde_json::json;
 use thiserror::Error;
 
-use crate::{budget, catalog::Catalog, expiry, isolation, stack};
+use crate::{budget, catalog::Catalog, diagnostics, expiry, isolation, stack};
 
 const CONTROL_NAMESPACE: &str = "evanescent-system";
 const FINALIZER: &str = "evanescent.caelurium.github.io/namespace-cleanup";
 const OWNER_LABEL: &str = "evanescent.caelurium.github.io/environment-uid";
+const RECOVER_REVISION: &str = "evanescent.caelurium.github.io/recover-pending-revision";
 
 struct Context {
-    catalog: Catalog,
+    catalog: Api<ConfigMap>,
     client: Client,
     environments: Api<EphemeralEnvironment>,
+    events: Recorder,
     isolate_network: bool,
     namespaces: Api<Namespace>,
 }
@@ -52,10 +57,17 @@ enum ReconcileError {
     Expiry(#[from] expiry::Error),
 }
 
-pub async fn run(client: Client, catalog: Catalog, isolate_network: bool) {
+pub async fn run(client: Client, isolate_network: bool) {
     let ctx = Arc::new(Context {
-        catalog,
+        catalog: Api::namespaced(client.clone(), CONTROL_NAMESPACE),
         environments: Api::namespaced(client.clone(), CONTROL_NAMESPACE),
+        events: Recorder::new(
+            client.clone(),
+            Reporter {
+                controller: "evanescent".into(),
+                instance: None,
+            },
+        ),
         namespaces: Api::all(client.clone()),
         isolate_network,
         client,
@@ -161,6 +173,7 @@ async fn apply(env: &EphemeralEnvironment, ctx: &Context) -> Result<Action, Reco
                     ready: false,
                     reason: error.reason(),
                     release_revision: None,
+                    preview_urls: Vec::new(),
                 };
                 update_status(env, ctx, name, expires_at.as_ref(), Some(status)).await?;
                 return Err(error.into());
@@ -173,6 +186,7 @@ async fn apply(env: &EphemeralEnvironment, ctx: &Context) -> Result<Action, Reco
             ready: false,
             reason: StackReason::UnmanagedRelease,
             release_revision: None,
+            preview_urls: Vec::new(),
         };
         update_status(env, ctx, name, expires_at.as_ref(), Some(status)).await?;
     }
@@ -192,13 +206,19 @@ async fn reconcile_stack(
     template: &str,
     generation: i64,
 ) -> Result<StackStatus, stack::Error> {
-    let release = ctx.catalog.resolve(template, env.spec.values.as_ref())?;
+    let catalog = Catalog::load(&ctx.catalog).await?;
+    let release = catalog.resolve(template, env.spec.values.as_ref())?;
+    let recover_revision = env
+        .annotations()
+        .get(RECOVER_REVISION)
+        .and_then(|v| v.parse().ok());
     stack::reconcile(
         ctx.client.clone(),
         namespace,
         CONTROL_NAMESPACE,
         release,
         generation,
+        recover_revision,
     )
     .await
 }
@@ -267,6 +287,7 @@ async fn update_status(
                 })),
             )
             .await?;
+        diagnostics::publish(&ctx.events, env, &status).await;
     }
     Ok(())
 }

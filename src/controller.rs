@@ -13,6 +13,7 @@ use kube::{
     runtime::{
         Controller,
         controller::{Action, Config, Error as ControllerError},
+        events::{Recorder, Reporter},
         finalizer::{self, Event, finalizer},
         watcher,
     },
@@ -20,7 +21,7 @@ use kube::{
 use serde_json::json;
 use thiserror::Error;
 
-use crate::{budget, catalog::Catalog, expiry, stack};
+use crate::{budget, catalog::Catalog, diagnostics, expiry, stack};
 
 const CONTROL_NAMESPACE: &str = "evanescent-system";
 const FINALIZER: &str = "evanescent.caelurium.github.io/namespace-cleanup";
@@ -30,6 +31,7 @@ struct Context {
     catalog: Catalog,
     client: Client,
     environments: Api<EphemeralEnvironment>,
+    events: Recorder,
     namespaces: Api<Namespace>,
 }
 
@@ -55,6 +57,13 @@ pub async fn run(client: Client, catalog: Catalog) {
     let ctx = Arc::new(Context {
         catalog,
         environments: Api::namespaced(client.clone(), CONTROL_NAMESPACE),
+        events: Recorder::new(
+            client.clone(),
+            Reporter {
+                controller: "evanescent".into(),
+                instance: None,
+            },
+        ),
         namespaces: Api::all(client.clone()),
         client,
     });
@@ -150,6 +159,7 @@ async fn apply(env: &EphemeralEnvironment, ctx: &Context) -> Result<Action, Reco
                     ready: false,
                     reason: error.reason(),
                     release_revision: None,
+                    preview_urls: Vec::new(),
                 };
                 update_status(env, ctx, name, expires_at.as_ref(), Some(status)).await?;
                 return Err(error.into());
@@ -162,6 +172,7 @@ async fn apply(env: &EphemeralEnvironment, ctx: &Context) -> Result<Action, Reco
             ready: false,
             reason: StackReason::UnmanagedRelease,
             release_revision: None,
+            preview_urls: Vec::new(),
         };
         update_status(env, ctx, name, expires_at.as_ref(), Some(status)).await?;
     }
@@ -256,6 +267,7 @@ async fn update_status(
                 })),
             )
             .await?;
+        diagnostics::publish(&ctx.events, env, &status).await;
     }
     Ok(())
 }

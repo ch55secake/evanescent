@@ -87,13 +87,19 @@ spec:
                       type: boolean
                     reason:
                       description: The result of the check.
-                      enum: [ReleaseReady, WorkloadsNotReady, ReconcileFailed, TemplateRejected, UnmanagedRelease, ReleasePending]
+                      enum: [ReleaseReady, WorkloadsNotReady, ReconcileFailed, HelmFailed, TemplateRejected, UnmanagedRelease, ReleasePending]
                       type: string
                     releaseRevision:
                       description: Revision of the release, when known.
                       format: int32
                       nullable: true
                       type: integer
+                    previewUrls:
+                      description: URLs declared by the release's Ingresses, not reachability checks.
+                      default: []
+                      type: array
+                      items:
+                        type: string
                   required: [observedGeneration, ready, reason]
               required: [namespace]
           required: [spec]

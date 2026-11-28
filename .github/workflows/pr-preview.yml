@@ -1,0 +1,163 @@
+name: PR preview
+
+on:
+  workflow_call:
+    inputs:
+      template:
+        description: Approved chart catalog entry
+        required: true
+        type: string
+      image:
+        description: Image repository and SHA-256 digest for the PR build
+        type: string
+      image_value:
+        description: Approved Helm value path for the image
+        type: string
+        default: image
+      ttl_seconds:
+        description: Maximum lifetime from the environment request's creation
+        type: number
+        default: 86400
+      health_domain:
+        description: Optional trusted preview DNS suffix for an HTTP check
+        type: string
+    secrets:
+      preview_kubeconfig:
+        description: Kubeconfig restricted to preview requests in evanescent-system
+        required: true
+
+jobs:
+  preview:
+    if: >-
+      github.event_name == 'pull_request' &&
+      github.event.pull_request.head.repo.id == github.event.repository.id
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    permissions:
+      pull-requests: write
+    concurrency:
+      group: evanescent-${{ github.repository_id }}-${{ github.event.number }}
+      cancel-in-progress: true
+    steps:
+      - name: Reconcile preview and report status
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          KCFG: ${{ secrets.preview_kubeconfig }}
+          REPO: ${{ github.repository }}
+          REPO_ID: ${{ github.repository_id }}
+          PR: ${{ github.event.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          EVENT_ACTION: ${{ github.event.action }}
+          TEMPLATE: ${{ inputs.template }}
+          IMAGE: ${{ inputs.image }}
+          IMAGE_VALUE: ${{ inputs.image_value }}
+          TTL: ${{ inputs.ttl_seconds }}
+          HEALTH_DOMAIN: ${{ inputs.health_domain }}
+        run: |
+          set -euo pipefail
+          [[ "$PR" =~ ^[0-9]+$ && "$REPO_ID" =~ ^[0-9]+$ ]]
+          name="repo-$REPO_ID-pr-$PR"
+          marker="<!-- evanescent:$name -->"
+          comments="repos/$REPO/issues/$PR/comments"
+
+          current() {
+            gh api "repos/$REPO/pulls/$PR"
+          }
+          require_current() {
+            local result
+            result="$(current)"
+            jq -e --arg sha "$HEAD_SHA" --arg id "$REPO_ID" \
+              '.state == "open" and .head.sha == $sha and (.head.repo.id | tostring) == $id' \
+              <<< "$result" >/dev/null || exit 0
+          }
+          comment() {
+            local id
+            id="$(gh api --paginate "$comments" | jq -sr --arg marker "$marker" \
+              '[.[][] | select(.user.login == "github-actions[bot]" and (.body | startswith($marker)))][0].id // empty')"
+            if [[ -n "$id" ]]; then
+              gh api --method PATCH "repos/$REPO/issues/comments/$id" -f body="$1" >/dev/null
+            else
+              gh api --method POST "$comments" -f body="$1" >/dev/null
+            fi
+          }
+
+          export KUBECONFIG
+          KUBECONFIG="$(mktemp)"
+          trap 'rm -f "$KUBECONFIG"' EXIT
+          chmod 600 "$KUBECONFIG"
+          printf '%s\n' "$KCFG" > "$KUBECONFIG"
+          unset KCFG
+          kube() {
+            kubectl --request-timeout=10s -n evanescent-system "$@"
+          }
+
+          if [[ "$EVENT_ACTION" == closed ]]; then
+            result="$(current)"
+            jq -e '.state == "closed"' <<< "$result" >/dev/null || exit 0
+            kube delete ephemeralenvironment "$name" --ignore-not-found --wait=false
+            comment "$marker"$'\nPreview cleanup requested.'
+            exit 0
+          fi
+          require_current
+          [[ "$TEMPLATE" =~ ^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$ ]]
+          [[ "$IMAGE" =~ ^[a-zA-Z0-9._:/-]+@sha256:[0-9a-f]{64}$ ]]
+          [[ "$IMAGE_VALUE" =~ ^[a-zA-Z0-9_-]+(\.[a-zA-Z0-9_-]+)*$ ]]
+          jq -en --argjson ttl "$TTL" '$ttl >= 1 and $ttl <= 31536000 and ($ttl | floor) == $ttl' >/dev/null
+          applied="$(jq -n --arg name "$name" --arg template "$TEMPLATE" \
+            --arg image "$IMAGE" --arg key "$IMAGE_VALUE" --argjson ttl "$TTL" \
+            '{apiVersion:"evanescent.caelurium.github.io/v1alpha1", kind:"EphemeralEnvironment",
+              metadata:{name:$name, namespace:"evanescent-system"},
+              spec:{templateRef:$template, ttlSeconds:$ttl, values:{images:{($key):$image}}}}' |
+            kube apply --server-side --field-manager=evanescent-pr-preview -f - -o json)"
+          uid="$(jq -er '.metadata.uid' <<< "$applied")"
+          generation="$(jq -er '.metadata.generation' <<< "$applied")"
+          deadline=$((SECONDS + 300))
+          reason=WaitingForReconciliation
+          while (( SECONDS < deadline )); do
+            env="$(kube get ephemeralenvironment "$name" -o json)"
+            jq -e --arg uid "$uid" \
+              '.metadata.uid == $uid and .metadata.deletionTimestamp == null' <<< "$env" >/dev/null
+            reason="$(jq -r --argjson generation "$generation" \
+              'if .status.stack.observedGeneration == $generation
+               then .status.stack.reason else "WaitingForReconciliation" end' <<< "$env")"
+            if [[ "$reason" == ReleaseReady ]]; then
+              urls="$(jq -r '[(.status.stack.previewUrls // [])[] |
+                select(test("^https?://[a-z0-9.-]+/[a-zA-Z0-9/._~-]*$"))][0:10] | .[]' <<< "$env")"
+              require_current
+              body="$marker"$'\nHelm reports the preview ready.'
+              if [[ -n "$urls" ]]; then
+                body+=$'\n\n'"$urls"
+              else
+                body+=$'\n\nNo Ingress URLs were reported.'
+              fi
+              if [[ -n "$HEALTH_DOMAIN" ]]; then
+                namespace="$(jq -er '.status.namespace | select(test("^evanescent-[a-f0-9-]+$"))' <<< "$env")"
+                [[ "$HEALTH_DOMAIN" =~ ^[a-z0-9]+([.-][a-z0-9]+)+$ ]]
+                base="$namespace.$HEALTH_DOMAIN"
+                target="$(jq -Rn --arg base "$base" '[inputs
+                  | capture("^https?://(?<host>[a-z0-9.-]+)/") as $url
+                  | select($url.host == $base or ($url.host | endswith("." + $base)))][0] // empty' <<< "$urls")"
+                if [[ -z "$target" ]]; then
+                  comment "$body"$'\n\nHTTP check not run: no Ingress URL matches the configured preview domain.'
+                  exit 1
+                fi
+                response="$(curl --silent --show-error --output /dev/null --write-out '%{http_code}' \
+                  --proto '=http,https' --max-time 10 --retry 2 -- "$target")" || response=000
+                if [[ "$response" != 2[0-9][0-9] ]]; then
+                  comment "$body"$'\n\nHTTP check did not return 2xx.'
+                  exit 1
+                fi
+                body+=$'\n\nHTTP check passed for '"$target"
+              else
+                body+=$'\n\nHTTP reachability was not checked.'
+              fi
+              comment "$body"
+              exit 0
+            fi
+            [[ "$reason" != TemplateRejected && "$reason" != UnmanagedRelease ]] || break
+            sleep 5
+          done
+          require_current
+          comment "$marker"$'\nPreview did not become ready. Operator status: '"$reason"
+          exit 1

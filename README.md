@@ -49,6 +49,7 @@ install and upgrade, Ingress traffic, quotas, and TTL cleanup.
 ## Guides
 
 - [Chart overrides and readiness](docs/charts.md#what-callers-can-change)
+- [Automate PR previews in GitHub Actions](docs/pr-previews.md)
 - [Ingress and quotas](docs/operations.md#ingress)
 - [Upgrade from the old Postgres demo](docs/operations.md#upgrade-from-the-postgres-demo)
 - [Changelog](CHANGELOG.md)

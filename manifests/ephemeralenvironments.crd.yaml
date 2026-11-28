@@ -55,6 +55,12 @@ spec:
                       additionalProperties:
                         format: int32
                         type: integer
+                    strings:
+                      description: String values selected from administrator-approved choices.
+                      type: object
+                      default: {}
+                      additionalProperties:
+                        type: string
               x-kubernetes-validations:
                 - rule: "!has(oldSelf.templateRef) || (has(self.templateRef) && self.templateRef == oldSelf.templateRef)"
                   message: templateRef is immutable once set

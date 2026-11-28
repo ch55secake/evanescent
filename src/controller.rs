@@ -5,7 +5,9 @@ use evanescent::environment::{
 };
 use futures::StreamExt;
 use k8s_openapi::{
-    api::core::v1::Namespace, apimachinery::pkg::apis::meta::v1::Time, jiff::Timestamp,
+    api::core::v1::{ConfigMap, Namespace},
+    apimachinery::pkg::apis::meta::v1::Time,
+    jiff::Timestamp,
 };
 use kube::{
     Api, Client, ResourceExt,
@@ -29,7 +31,7 @@ const OWNER_LABEL: &str = "evanescent.caelurium.github.io/environment-uid";
 const RECOVER_REVISION: &str = "evanescent.caelurium.github.io/recover-pending-revision";
 
 struct Context {
-    catalog: Catalog,
+    catalog: Api<ConfigMap>,
     client: Client,
     environments: Api<EphemeralEnvironment>,
     events: Recorder,
@@ -54,9 +56,9 @@ enum ReconcileError {
     Expiry(#[from] expiry::Error),
 }
 
-pub async fn run(client: Client, catalog: Catalog) {
+pub async fn run(client: Client) {
     let ctx = Arc::new(Context {
-        catalog,
+        catalog: Api::namespaced(client.clone(), CONTROL_NAMESPACE),
         environments: Api::namespaced(client.clone(), CONTROL_NAMESPACE),
         events: Recorder::new(
             client.clone(),
@@ -193,7 +195,8 @@ async fn reconcile_stack(
     template: &str,
     generation: i64,
 ) -> Result<StackStatus, stack::Error> {
-    let release = ctx.catalog.resolve(template, env.spec.values.as_ref())?;
+    let catalog = Catalog::load(&ctx.catalog).await?;
+    let release = catalog.resolve(template, env.spec.values.as_ref())?;
     let recover_revision = env
         .annotations()
         .get(RECOVER_REVISION)

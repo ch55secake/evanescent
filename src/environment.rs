@@ -42,7 +42,7 @@ pub struct EphemeralEnvironmentSpec {
     pub ttl_seconds: Option<i32>,
 }
 
-/// Digest image and replica count overrides, keyed by Helm values paths.
+/// Approved overrides keyed by Helm values paths.
 #[derive(Clone, Debug, Default, Deserialize, JsonSchema, Serialize)]
 pub struct ChartValues {
     /// Image references pinned to SHA-256 digests.
@@ -51,6 +51,9 @@ pub struct ChartValues {
     /// Replica counts bounded by the administrator's template rules.
     #[serde(default)]
     pub replicas: BTreeMap<String, i32>,
+    /// String values selected from administrator-approved choices.
+    #[serde(default)]
+    pub strings: BTreeMap<String, String>,
 }
 
 /// The namespace allocated to this environment.

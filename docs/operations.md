@@ -2,7 +2,7 @@
 
 ## Install
 
-Use the image and manifests from the same [release](https://github.com/caelurium/evanescent/releases).
+Use the image and manifests from the same [release](https://github.com/ch55secake/evanescent/releases).
 Installation needs cluster-admin access and a cluster that supports
 `ValidatingAdmissionPolicy`. CI tests against Kubernetes 1.37. If you still
 have requests from the bundled Postgres demo, [drain or migrate them first](#upgrade-from-the-postgres-demo).
@@ -11,11 +11,16 @@ Check that `kubectl` points to the intended cluster, then install the CRD and RB
 
 ```sh
 version=v0.8.0
-git clone --depth 1 --branch "$version" https://github.com/caelurium/evanescent.git
+image="ghcr.io/caelurium/evanescent:$version"
+git clone --depth 1 --branch "$version" https://github.com/ch55secake/evanescent.git
 cd evanescent
 kubectl apply -f manifests/ephemeralenvironments.crd.yaml -f manifests/rbac.yaml
 kubectl wait --for=condition=Established --timeout=60s crd/ephemeralenvironments.evanescent.caelurium.github.io
 ```
+
+v0.8.0 was published under `caelurium` before the repository moved. For a
+different version, use the image reference from that release's **Operator
+image** run. If you can't pull the image, [build it from the tag](#install-locally-with-kind).
 
 If the GHCR package is private, configure an
 [image pull secret](https://kubernetes.io/docs/tasks/configure-pod-container/pull-image-private-registry/)
@@ -24,7 +29,7 @@ deploying:
 
 ```sh
 kubectl set image --local -f manifests/deployment.yaml \
-  "evanescent=ghcr.io/caelurium/evanescent:$version" -o yaml | kubectl apply -f -
+  "evanescent=$image" -o yaml | kubectl apply -f -
 kubectl -n evanescent-system rollout status deployment/evanescent --timeout=90s
 ```
 
@@ -87,7 +92,7 @@ kubectl -n evanescent-system get ephemeralenvironments \
 
 Back up any data you need, then delete the old requests while the old controller
 is running. Wait for their namespaces to disappear before upgrading. If old and
-new stacks need to run side by side, use [v0.7.0](https://github.com/caelurium/evanescent/releases/tag/v0.7.0)
+new stacks need to run side by side, use [v0.7.0](https://github.com/ch55secake/evanescent/releases/tag/v0.7.0)
 to create a new `templateRef` request, restore the data there, and verify it before
 draining the old request.
 
@@ -98,10 +103,11 @@ it. Use a new request for the replacement chart.
 ## Releases
 
 Release Please reads Conventional Commits and opens a release PR using the
-`RELEASE_PLEASE_TOKEN` Actions secret. Merging that PR publishes a GitHub release
-and triggers the **Operator image** workflow. It publishes Linux AMD64 and ARM64
-images to `ghcr.io/caelurium/evanescent` under the release tag, not `latest`.
-Rerun the workflow for that release if image publication fails.
+`RELEASE_PLEASE_TOKEN` Actions secret, which needs access to this repository.
+Merging that PR publishes a GitHub release and triggers the **Operator image**
+workflow. It publishes Linux AMD64 and ARM64 images to
+`ghcr.io/<owner>/evanescent` under the release tag, not `latest`. Rerun the
+workflow for that release if image publication fails.
 
 For local Rust checks, start with `cargo test --locked`. See [AGENTS.md](../AGENTS.md)
 for the full CI commands.

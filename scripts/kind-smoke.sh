@@ -181,11 +181,13 @@ chart_digest="$(sed -n 's/^Digest: //p' <<<"$push_output")"
 stop_forward
 
 # Use a real ingress controller and inspect HTTP through its Service.
+kubectl create namespace smoke-ingress
+kubectl label namespace smoke-ingress evanescent.caelurium.github.io/preview-ingress=true
 curl --fail --silent --show-error --location --retry 3 \
   https://traefik.github.io/charts/traefik/traefik-43.0.0.tgz -o "$workdir/traefik.tgz"
 echo "29cbf019c5e013d9455c89fa29be66d2dd9007c84ed51b969220225fd1b7983c  $workdir/traefik.tgz" | sha256sum --check
 "$workdir/helm" install evanescent-preview "$workdir/traefik.tgz" \
-  --namespace smoke-ingress --create-namespace --skip-crds \
+  --namespace smoke-ingress --skip-crds \
   --set service.spec.type=ClusterIP,ingressClass.name=evanescent-preview,ingressClass.isDefaultClass=false \
   --set providers.kubernetesIngress.ingressClass=evanescent-preview,providers.kubernetesCRD.enabled=false \
   --set versionOverride=v3.8.0,image.digest=sha256:00c9734983e74ae35a1fc18eaee9e9da13f3dde95c4e45b3b8c3b60e0dbd2d17

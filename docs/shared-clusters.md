@@ -40,7 +40,7 @@ Evanescent creates a policy before installing Helm. It permits traffic:
 
 Other pod traffic is denied by default. If the cluster uses a different DNS
 setup or a chart needs a specific external dependency, an administrator must
-provide that access explicitly. NetworkPolicies are additive. Confirm actual
-packet enforcement with the target CNI; a plain `kind` cluster checks only
-resource creation. Disabling the option stops creating new policies and does
-not delete ones already present.
+provide that access explicitly. NetworkPolicies are additive. The `kind` smoke
+test checks policy creation and traffic through the labeled ingress namespace;
+verify allowed and denied traffic with your target CNI as well. Disabling the
+option stops creating new policies and does not delete ones already present.

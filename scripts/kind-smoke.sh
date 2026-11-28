@@ -181,12 +181,15 @@ uid="$(kubectl -n "$namespace" get deployment/web -o jsonpath='{.metadata.uid}')
 
 # Clear status so the new operator pod must recover it from the same release.
 namespace_uid="$(kubectl get namespace "$namespace" -o jsonpath='{.metadata.uid}')"
+holder="$(env_kubectl get lease evanescent-controller -o jsonpath='{.spec.holderIdentity}')"
+[[ -n "$holder" ]]
 env_kubectl scale "$deployment" --replicas=0
 env_kubectl wait --for=delete --timeout=90s pod -l "$selector"
 env_kubectl patch "$environment" --subresource=status --type=merge -p '{"status":null}'
-env_kubectl scale "$deployment" --replicas=1
+env_kubectl scale "$deployment" --replicas=2
 env_kubectl rollout status "$deployment" --timeout=90s
 env_kubectl wait --for='jsonpath={.status.stack.ready}=true' --timeout=60s "$environment"
+[[ "$(env_kubectl get lease evanescent-controller -o jsonpath='{.spec.holderIdentity}')" != "$holder" ]]
 [[ "$(env_kubectl get "$environment" -o jsonpath='{.status.stack.releaseRevision}')" == 1 ]]
 [[ "$(kubectl get namespace "$namespace" -o jsonpath='{.metadata.uid}')" == "$namespace_uid" ]]
 

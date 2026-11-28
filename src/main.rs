@@ -3,12 +3,19 @@ mod catalog;
 mod controller;
 mod expiry;
 mod helm;
+mod leader;
 mod stack;
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     tracing_subscriber::fmt::init();
     let catalog = catalog::Catalog::from_env()?;
-    controller::run(kube::Client::try_default().await?, catalog).await;
+    let identity = std::env::var("EVANESCENT_POD_UID")?;
+    if identity.is_empty() {
+        return Err(std::io::Error::other("EVANESCENT_POD_UID must not be empty").into());
+    }
+    let client = kube::Client::try_default().await?;
+    let leases = kube::Api::namespaced(client.clone(), "evanescent-system");
+    leader::run(leases, &identity, controller::run(client, catalog)).await?;
     Ok(())
 }

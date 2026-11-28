@@ -9,6 +9,12 @@ metadata:
   name: evanescent
   namespace: evanescent-system
 ---
+apiVersion: coordination.k8s.io/v1
+kind: Lease
+metadata:
+  name: evanescent-controller
+  namespace: evanescent-system
+---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
@@ -21,6 +27,10 @@ rules:
   - apiGroups: [evanescent.caelurium.github.io]
     resources: [ephemeralenvironments/status]
     verbs: [patch]
+  - apiGroups: [coordination.k8s.io]
+    resources: [leases]
+    resourceNames: [evanescent-controller]
+    verbs: [get, update]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding

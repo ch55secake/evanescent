@@ -85,7 +85,9 @@ kind create cluster --name "$cluster" --kubeconfig "$KUBECONFIG" --wait 120s \
 kind load docker-image "$image" --name "$cluster"
 kubectl apply -f manifests/ephemeralenvironments.crd.yaml -f manifests/rbac.yaml
 kubectl wait --for=condition=Established --timeout=60s crd/ephemeralenvironments.evanescent.caelurium.github.io
+kubectl apply -f manifests/optional/preview-tenants.yaml
 kubectl set image --local -f manifests/deployment.yaml "evanescent=$image" -o yaml |
+  kubectl set env --local -f - EVANESCENT_NETWORK_ISOLATION=true -o yaml |
   kubectl apply -f -
 env_kubectl rollout status "$deployment" --timeout=90s
 
@@ -105,10 +107,45 @@ if denial="$(env_kubectl create rolebinding evanescent-helm --dry-run=server \
 fi
 grep -F 'Evanescent can bind Helm access only inside its workload namespaces.' <<<"$denial"
 
+env_kubectl create serviceaccount preview-repo-123
+env_kubectl create role preview-test --verb=get,create,patch,delete \
+  --resource=ephemeralenvironments.evanescent.caelurium.github.io
+env_kubectl create rolebinding preview-test --role=preview-test \
+  --serviceaccount="$system_namespace:preview-repo-123"
+tenant="system:serviceaccount:$system_namespace:preview-repo-123"
+tenant_request() {
+  env_kubectl apply --as="$tenant" --server-side --dry-run=server -f - <<EOF
+apiVersion: evanescent.caelurium.github.io/v1alpha1
+kind: EphemeralEnvironment
+metadata:
+  name: $1
+spec:
+  templateRef: $2
+EOF
+}
+tenant_request repo-123-pr-42 web
+if denial="$(tenant_request repo-999-pr-42 web 2>&1)"; then
+  printf 'Accepted a request for a different repository\n' >&2
+  exit 1
+fi
+grep -F 'Preview accounts may manage only requests for their repository.' <<<"$denial"
+if denial="$(tenant_request repo-123-pr-42 other 2>&1)"; then
+  printf 'Accepted an unapproved template for the repository\n' >&2
+  exit 1
+fi
+grep -F 'Preview accounts must use an approved template for their repository.' <<<"$denial"
+
 # The original empty spec must still provision a namespace without Helm access.
 kubectl apply -f examples/ephemeral-environment.yaml
 env_kubectl wait --for='jsonpath={.status.namespace}' --timeout=60s ephemeralenvironment/demo
 namespace="$(env_kubectl get ephemeralenvironment/demo -o jsonpath='{.status.namespace}')"
+[[ "$(kubectl get namespace "$namespace" -o jsonpath='{.metadata.labels.pod-security\.kubernetes\.io/enforce}')" == baseline ]]
+kubectl -n "$namespace" get networkpolicy evanescent-isolation -o name
+if denial="$(env_kubectl delete ephemeralenvironment/demo --as="$tenant" --dry-run=server --wait=false 2>&1)"; then
+  printf 'Accepted deletion of another environment\n' >&2
+  exit 1
+fi
+grep -F 'Preview accounts may manage only requests for their repository.' <<<"$denial"
 binding="$(kubectl -n "$namespace" get rolebinding evanescent-helm --ignore-not-found -o name)"
 [[ -z "$binding" ]]
 env_kubectl delete ephemeralenvironment/demo --timeout=90s

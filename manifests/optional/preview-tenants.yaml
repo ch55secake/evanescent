@@ -1,0 +1,61 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: evanescent-preview-tenants
+  namespace: evanescent-system
+data:
+  # Match service account preview-repo-123 to repo-123-pr-* requests.
+  repo-123: web
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: evanescent-preview-tenants
+spec:
+  failurePolicy: Fail
+  paramKind:
+    apiVersion: v1
+    kind: ConfigMap
+  matchConstraints:
+    namespaceSelector:
+      matchLabels:
+        kubernetes.io/metadata.name: evanescent-system
+    resourceRules:
+      - apiGroups: [evanescent.caelurium.github.io]
+        apiVersions: [v1alpha1]
+        operations: [CREATE, UPDATE, DELETE]
+        resources: [ephemeralenvironments]
+        scope: Namespaced
+  matchConditions:
+    - name: preview-service-account
+      expression: >-
+        request.userInfo.username.startsWith('system:serviceaccount:evanescent-system:preview-')
+  variables:
+    - name: repo
+      expression: "request.userInfo.username.split(':')[3].substring(8)"
+    - name: name
+      expression: "request.operation == 'DELETE' ? oldObject.metadata.name : object.metadata.name"
+  validations:
+    - expression: >-
+        variables.repo.matches('^repo-[0-9]+$') &&
+        variables.name.matches('^repo-[0-9]+-pr-[0-9]+$') &&
+        variables.name.startsWith(variables.repo + '-pr-')
+      message: Preview accounts may manage only requests for their repository.
+    - expression: >-
+        request.operation == 'DELETE' ||
+        (has(params.data) && variables.repo in params.data &&
+         has(object.spec.templateRef) &&
+         object.spec.templateRef in params.data[variables.repo].split(','))
+      message: Preview accounts must use an approved template for their repository.
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: evanescent-preview-tenants
+spec:
+  policyName: evanescent-preview-tenants
+  validationActions: [Deny]
+  paramRef:
+    name: evanescent-preview-tenants
+    namespace: evanescent-system
+    parameterNotFoundAction: Deny

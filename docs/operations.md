@@ -57,6 +57,8 @@ Remove the local cluster with `kind delete cluster --name evanescent --kubeconfi
 
 ## Ingress
 
+For a shared cluster, see [tenant access and pod isolation](shared-clusters.md).
+
 Charts own their `networking.k8s.io/v1` Ingress resources. Install an ingress
 controller and choose the class and domain in the `evanescent-ingresses` policy
 in [`manifests/rbac.yaml`](../manifests/rbac.yaml). The defaults are

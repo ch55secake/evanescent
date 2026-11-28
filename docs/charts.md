@@ -82,6 +82,9 @@ rather than copying production credentials into a preview.
 `.status.stack.ready` is true and `.status.stack.observedGeneration` matches
 `.metadata.generation`. That records a successful Helm wait, including chart
 Jobs; use Kubernetes workload status and HTTP checks for ongoing health.
+`.status.stack.previewUrls` lists explicit routes owned by the Helm release; it
+does not verify DNS, TLS, or HTTP reachability. `kubectl describe` on the request
+shows Events for provisioning and reconciliation transitions.
 
 Delete the request to tear down the release and namespace. Set `spec.ttlSeconds`
 to do this automatically, from 1 second to 365 days. The clock starts at request

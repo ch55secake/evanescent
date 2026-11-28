@@ -1,9 +1,11 @@
 mod budget;
 mod catalog;
 mod controller;
+mod diagnostics;
 mod expiry;
 mod helm;
 mod leader;
+mod routes;
 mod stack;
 
 #[tokio::main]

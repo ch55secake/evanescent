@@ -31,6 +31,10 @@ rules:
     resources: [leases]
     resourceNames: [evanescent-controller]
     verbs: [get, update]
+  - apiGroups: [""]
+    resources: [configmaps]
+    resourceNames: [evanescent-chart-catalog]
+    verbs: [get]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding

@@ -26,6 +26,7 @@ impl Error {
     pub fn reason(&self) -> StackReason {
         match self {
             Self::Helm(helm::Error::Pending) => StackReason::ReleasePending,
+            Self::Catalog(catalog::Error::Kubernetes(_)) => StackReason::ReconcileFailed,
             Self::Catalog(_) => StackReason::TemplateRejected,
             Self::Helm(helm::Error::UnmanagedRelease) => StackReason::UnmanagedRelease,
             _ => StackReason::ReconcileFailed,

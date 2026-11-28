@@ -29,12 +29,6 @@ spec:
               valueFrom:
                 fieldRef:
                   fieldPath: metadata.uid
-            - name: EVANESCENT_CHART_CATALOG
-              valueFrom:
-                configMapKeyRef:
-                  name: evanescent-chart-catalog
-                  key: catalog.json
-                  optional: true
           securityContext:
             allowPrivilegeEscalation: false
             capabilities:

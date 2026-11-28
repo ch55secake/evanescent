@@ -1,0 +1,9 @@
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: evanescent-preview-ci
+  namespace: evanescent-system
+rules:
+  - apiGroups: [evanescent.caelurium.github.io]
+    resources: [ephemeralenvironments]
+    verbs: [get, create, patch, delete]

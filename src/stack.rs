@@ -6,7 +6,7 @@ use kube::{
 };
 use thiserror::Error;
 
-use crate::{catalog, helm};
+use crate::{catalog, helm, routes};
 
 const ROLE: &str = "evanescent-helm";
 
@@ -28,6 +28,7 @@ impl Error {
             Self::Helm(helm::Error::Pending) => StackReason::ReleasePending,
             Self::Catalog(_) => StackReason::TemplateRejected,
             Self::Helm(helm::Error::UnmanagedRelease) => StackReason::UnmanagedRelease,
+            Self::Helm(_) => StackReason::HelmFailed,
             _ => StackReason::ReconcileFailed,
         }
     }
@@ -41,7 +42,7 @@ pub async fn reconcile(
     generation: i64,
     recover_revision: Option<i32>,
 ) -> Result<StackStatus, Error> {
-    ensure_access(client, namespace, control_namespace).await?;
+    ensure_access(client.clone(), namespace, control_namespace).await?;
     let mut args = Vec::new();
     if release.plain_http {
         args.push("--plain-http");
@@ -57,11 +58,13 @@ pub async fn reconcile(
         recover_revision,
     )
     .await?;
+    let preview_urls = routes::preview_urls(client, namespace).await?;
     Ok(StackStatus {
         observed_generation: generation,
         ready: true,
         reason: StackReason::ReleaseReady,
         release_revision: Some(revision),
+        preview_urls,
     })
 }
 

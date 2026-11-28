@@ -191,6 +191,9 @@ env_kubectl wait --for='jsonpath={.status.stack.ready}=true' --timeout=60s "$env
 [[ "$(kubectl get namespace "$namespace" -o jsonpath='{.metadata.uid}')" == "$namespace_uid" ]]
 
 host="$namespace.preview.example.com"
+[[ "$(env_kubectl get "$environment" -o jsonpath='{.status.stack.previewUrls[0]}')" == "http://$host/" ]]
+env_kubectl wait --for=create --timeout=15s events.events.k8s.io \
+  --field-selector "regarding.name=demo-web,reason=ReleaseReady"
 curl --fail --silent --show-error --retry 15 --retry-all-errors --retry-delay 1 --max-time 5 \
   --header "Host: $host" "$preview/" | grep -F 'Welcome to nginx!'
 

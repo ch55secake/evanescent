@@ -77,17 +77,22 @@ pub struct StackStatus {
     pub reason: StackReason,
     /// Revision of the release, when known.
     pub release_revision: Option<i32>,
+    /// URLs declared by the release's Ingresses, not reachability checks.
+    #[serde(default)]
+    pub preview_urls: Vec<String>,
 }
 
 /// Outcomes of a stack reconciliation.
 #[derive(Clone, Copy, Debug, Deserialize, JsonSchema, PartialEq, Serialize)]
 pub enum StackReason {
-    /// The desired release is deployed and its workloads are available.
+    /// The desired release passed Helm's readiness checks.
     ReleaseReady,
     /// The release is deployed but one or more workloads are unavailable.
     WorkloadsNotReady,
-    /// The Kubernetes API or Helm returned an error.
+    /// The Kubernetes API returned an error.
     ReconcileFailed,
+    /// A Helm command failed.
+    HelmFailed,
     /// The template or its requested values are absent from the catalog.
     TemplateRejected,
     /// A release from outside the chart catalog is awaiting cleanup.

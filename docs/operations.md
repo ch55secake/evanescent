@@ -1,0 +1,107 @@
+# Operate Evanescent
+
+## Install
+
+Use the image and manifests from the same [release](https://github.com/caelurium/evanescent/releases).
+Installation needs cluster-admin access and a cluster that supports
+`ValidatingAdmissionPolicy`. CI tests against Kubernetes 1.37. If you still
+have requests from the bundled Postgres demo, [drain or migrate them first](#upgrade-from-the-postgres-demo).
+
+Check that `kubectl` points to the intended cluster, then install the CRD and RBAC:
+
+```sh
+version=v0.8.0
+git clone --depth 1 --branch "$version" https://github.com/caelurium/evanescent.git
+cd evanescent
+kubectl apply -f manifests/ephemeralenvironments.crd.yaml -f manifests/rbac.yaml
+kubectl wait --for=condition=Established --timeout=60s crd/ephemeralenvironments.evanescent.caelurium.github.io
+```
+
+If the GHCR package is private, configure an
+[image pull secret](https://kubernetes.io/docs/tasks/configure-pod-container/pull-image-private-registry/)
+in `evanescent-system` and attach it to the `evanescent` ServiceAccount before
+deploying:
+
+```sh
+kubectl set image --local -f manifests/deployment.yaml \
+  "evanescent=ghcr.io/caelurium/evanescent:$version" -o yaml | kubectl apply -f -
+kubectl -n evanescent-system rollout status deployment/evanescent --timeout=90s
+```
+
+Run one controller replica; there is no leader election. Delete all environment
+requests and wait for cleanup before uninstalling the operator.
+
+## Install locally with kind
+
+For an interactive cluster, build and load the development image instead of
+pulling from GHCR. Run from the repository root:
+
+```sh
+docker build -t evanescent:dev .
+kind create cluster --name evanescent --kubeconfig ./kind.kubeconfig
+export KUBECONFIG="$PWD/kind.kubeconfig"
+kind load docker-image evanescent:dev --name evanescent
+kubectl apply -f manifests/ephemeralenvironments.crd.yaml -f manifests/rbac.yaml
+kubectl wait --for=condition=Established --timeout=60s crd/ephemeralenvironments.evanescent.caelurium.github.io
+kubectl apply -f manifests/deployment.yaml
+kubectl -n evanescent-system rollout status deployment/evanescent --timeout=90s
+kubectl apply -f examples/ephemeral-environment.yaml
+```
+
+Remove the local cluster with `kind delete cluster --name evanescent --kubeconfig ./kind.kubeconfig`.
+
+## Ingress
+
+Charts own their `networking.k8s.io/v1` Ingress resources. Install an ingress
+controller and choose the class and domain in the `evanescent-ingresses` policy
+in [`manifests/rbac.yaml`](../manifests/rbac.yaml). The defaults are
+`evanescent-preview` and `preview.example.com`. Configure DNS and TLS separately.
+
+Set `spec.ingressClassName` and use explicit hostnames under the workload
+namespace, such as `{{ .Release.Namespace }}.preview.example.com` or
+`api.{{ .Release.Namespace }}.preview.example.com`. The policy rejects
+wildcards, hostless rules, default backends, and hosts for other environments.
+TLS hosts must match the Ingress rules. Add controller-specific annotation keys
+to `allowedAnnotations` only after reviewing their effects.
+
+## Resource quotas
+
+Before deploying a chart, Evanescent creates a `ResourceQuota` and `LimitRange`,
+both named `evanescent`, in the workload namespace. The defaults allow 20 pods,
+4 CPUs and 8 GiB in aggregate requests, and 8 CPUs and 16 GiB in aggregate limits.
+Containers without explicit settings get requests of `100m` CPU and `64Mi`
+memory, and limits of `250m` CPU and `256Mi` memory.
+
+Administrators can adjust these objects in the workload namespace; the operator
+does not overwrite them. Leave room for extra pods during rollouts and Jobs.
+
+## Upgrade from the Postgres demo
+
+v0.8.0 removed the bundled chart and `spec.apiPostgres`. Find existing demo
+requests **before** applying the new CRD:
+
+```sh
+kubectl -n evanescent-system get ephemeralenvironments \
+  -o 'custom-columns=NAME:.metadata.name,POSTGREST:.spec.apiPostgres.apiVersion,NAMESPACE:.status.namespace'
+```
+
+Back up any data you need, then delete the old requests while the old controller
+is running. Wait for their namespaces to disappear before upgrading. If old and
+new stacks need to run side by side, use [v0.7.0](https://github.com/caelurium/evanescent/releases/tag/v0.7.0)
+to create a new `templateRef` request, restore the data there, and verify it before
+draining the old request.
+
+If you already upgraded, a legacy release can remain in its workload namespace
+with reason `UnmanagedRelease`. Deleting or expiring the request still uninstalls
+it. Use a new request for the replacement chart.
+
+## Releases
+
+Release Please reads Conventional Commits and opens a release PR using the
+`RELEASE_PLEASE_TOKEN` Actions secret. Merging that PR publishes a GitHub release
+and triggers the **Operator image** workflow. It publishes Linux AMD64 and ARM64
+images to `ghcr.io/caelurium/evanescent` under the release tag, not `latest`.
+Rerun the workflow for that release if image publication fails.
+
+For local Rust checks, start with `cargo test --locked`. See [AGENTS.md](../AGENTS.md)
+for the full CI commands.

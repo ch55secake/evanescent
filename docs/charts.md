@@ -79,5 +79,11 @@ before deletion starts. `.status.expiresAt` shows the deadline; controller
 downtime or an in-flight Helm operation can delay cleanup without resetting it.
 
 If `.status.stack.reason` is `ReleasePending`, Helm recorded an incomplete
-operation. Recover the release or delete the environment; Evanescent will not
-force another upgrade over a pending operation.
+operation. Inspect `helm history evanescent -n <workload-namespace>`. For an
+interrupted catalog upgrade or rollback, after checking that rolling back is
+safe for the application and its data, annotate the environment with
+`evanescent.caelurium.github.io/recover-pending-revision=<pending revision>`.
+The controller rolls back to the latest prior successful catalog revision and
+then reconciles the requested version. The annotation cannot authorize another
+pending revision. An interrupted first install has no rollback target; recover
+it manually or delete the environment.

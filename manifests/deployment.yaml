@@ -25,6 +25,10 @@ spec:
           image: evanescent:dev
           imagePullPolicy: IfNotPresent
           env:
+            - name: EVANESCENT_POD_UID
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.uid
             - name: EVANESCENT_CHART_CATALOG
               valueFrom:
                 configMapKeyRef:

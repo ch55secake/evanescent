@@ -48,7 +48,7 @@ enum ReleaseAction {
     Wait,
 }
 
-fn release_action(release: Option<Release>, desired: &str) -> ReleaseAction {
+fn release_action(release: Option<&Release>, desired: &str) -> ReleaseAction {
     match release {
         Some(release) if release.status == "deployed" && release.description == desired => {
             ReleaseAction::Keep(release.revision)
@@ -67,13 +67,16 @@ pub async fn deploy(
     chart: &str,
     desired: &str,
     extra_args: &[&str],
+    recover_revision: Option<i32>,
 ) -> Result<i32, Error> {
     let existing = latest_release(namespace).await?;
     let has_release = existing.is_some();
-    match release_action(existing, desired) {
+    match release_action(existing.as_ref(), desired) {
         ReleaseAction::Keep(revision) => return Ok(revision),
-        // Don't delete data or guess whether an interrupted operation is safe to repeat.
-        ReleaseAction::Wait => return Err(Error::Pending),
+        ReleaseAction::Wait => {
+            let pending = existing.as_ref().ok_or(Error::Pending)?;
+            recover_pending(namespace, pending, recover_revision).await?;
+        }
         ReleaseAction::Upgrade => {}
     }
 
@@ -102,10 +105,81 @@ pub async fn deploy(
     args.extend_from_slice(extra_args);
     let output = run("upgrade", namespace, &args, RELEASE_TIMEOUT).await?;
     succeeded("upgrade", output)?;
-    match release_action(latest_release(namespace).await?, desired) {
+    match release_action(latest_release(namespace).await?.as_ref(), desired) {
         ReleaseAction::Keep(revision) => Ok(revision),
         _ => Err(Error::InvalidStatus),
     }
+}
+
+async fn recover_pending(
+    namespace: &str,
+    pending: &Release,
+    approved: Option<i32>,
+) -> Result<(), Error> {
+    if !recovery_approved(pending, approved) {
+        return Err(Error::Pending);
+    }
+    let output = run(
+        "history",
+        namespace,
+        &[RELEASE, "--output=json", "--max=20"],
+        INSPECT_TIMEOUT,
+    )
+    .await?;
+    let history: Vec<Release> =
+        serde_json::from_slice(&succeeded("history", output)?).map_err(|_| Error::InvalidStatus)?;
+    if history
+        .iter()
+        .max_by_key(|release| release.revision)
+        .is_none_or(|latest| !recovery_approved(latest, approved))
+    {
+        return Err(Error::Pending);
+    }
+    let revision = rollback_target(&history, pending.revision).ok_or(Error::Pending)?;
+    let target = revision.to_string();
+    let output = run(
+        "rollback",
+        namespace,
+        &[
+            RELEASE,
+            &target,
+            "--timeout",
+            HELM_TIMEOUT,
+            "--wait=legacy",
+            "--wait-for-jobs",
+            "--history-max=5",
+        ],
+        RELEASE_TIMEOUT,
+    )
+    .await?;
+    succeeded("rollback", output)?;
+    tracing::info!(
+        namespace,
+        pending = pending.revision,
+        revision,
+        "recovered pending Helm release"
+    );
+    Ok(())
+}
+
+fn recovery_approved(pending: &Release, approved: Option<i32>) -> bool {
+    approved == Some(pending.revision)
+        && matches!(
+            pending.status.as_str(),
+            "pending-upgrade" | "pending-rollback"
+        )
+}
+
+fn rollback_target(history: &[Release], pending: i32) -> Option<i32> {
+    history
+        .iter()
+        .filter(|release| {
+            release.revision < pending
+                && matches!(release.status.as_str(), "deployed" | "superseded")
+                && release.description.starts_with("evanescent/oci/")
+        })
+        .map(|release| release.revision)
+        .max()
 }
 
 pub async fn uninstall(namespace: &str) -> Result<(), Error> {
@@ -202,7 +276,9 @@ async fn run(
 
 #[cfg(test)]
 mod tests {
-    use super::{ReleaseAction, decode_latest, release_action};
+    use super::{
+        Release, ReleaseAction, decode_latest, recovery_approved, release_action, rollback_target,
+    };
 
     #[test]
     fn only_mutates_releases_that_need_reconciliation() {
@@ -211,11 +287,11 @@ mod tests {
                 .unwrap()
         };
         assert!(matches!(
-            release_action(release(), "desired"),
+            release_action(release().as_ref(), "desired"),
             ReleaseAction::Keep(3)
         ));
         assert!(matches!(
-            release_action(release(), "changed"),
+            release_action(release().as_ref(), "changed"),
             ReleaseAction::Upgrade
         ));
         assert!(matches!(
@@ -228,8 +304,27 @@ mod tests {
     fn leaves_pending_releases_for_explicit_recovery() {
         let release = decode_latest(br#"[{"revision":2,"status":"pending-upgrade"}]"#).unwrap();
         assert!(matches!(
-            release_action(release, "desired"),
+            release_action(release.as_ref(), "desired"),
             ReleaseAction::Wait
         ));
+    }
+
+    #[test]
+    fn recovery_requires_exact_approval_and_a_prior_successful_catalog_release() {
+        let history: Vec<Release> = serde_json::from_str(
+            r#"[
+            {"revision":1,"status":"superseded","description":"legacy"},
+            {"revision":2,"status":"deployed","description":"evanescent/oci/old"},
+            {"revision":3,"status":"failed","description":"evanescent/oci/failed"},
+            {"revision":4,"status":"pending-upgrade"}
+        ]"#,
+        )
+        .unwrap();
+        let pending = &history[3];
+        assert!(!recovery_approved(pending, None));
+        assert!(!recovery_approved(pending, Some(3)));
+        assert!(recovery_approved(pending, Some(4)));
+        assert_eq!(rollback_target(&history, 4), Some(2));
+        assert_eq!(rollback_target(&history, 2), None);
     }
 }

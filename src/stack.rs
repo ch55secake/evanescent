@@ -40,6 +40,7 @@ pub async fn reconcile(
     control_namespace: &str,
     release: catalog::Release<'_>,
     generation: i64,
+    recover_revision: Option<i32>,
 ) -> Result<StackStatus, Error> {
     ensure_access(client.clone(), namespace, control_namespace).await?;
     let mut args = Vec::new();
@@ -49,7 +50,14 @@ pub async fn reconcile(
     for value in &release.overrides {
         args.extend(["--set-json", value.as_str()]);
     }
-    let revision = helm::deploy(namespace, release.chart, &release.description, &args).await?;
+    let revision = helm::deploy(
+        namespace,
+        release.chart,
+        &release.description,
+        &args,
+        recover_revision,
+    )
+    .await?;
     let preview_urls = routes::preview_urls(client, namespace).await?;
     Ok(StackStatus {
         observed_generation: generation,

@@ -26,6 +26,7 @@ use crate::{budget, catalog::Catalog, diagnostics, expiry, stack};
 const CONTROL_NAMESPACE: &str = "evanescent-system";
 const FINALIZER: &str = "evanescent.caelurium.github.io/namespace-cleanup";
 const OWNER_LABEL: &str = "evanescent.caelurium.github.io/environment-uid";
+const RECOVER_REVISION: &str = "evanescent.caelurium.github.io/recover-pending-revision";
 
 struct Context {
     catalog: Catalog,
@@ -193,12 +194,17 @@ async fn reconcile_stack(
     generation: i64,
 ) -> Result<StackStatus, stack::Error> {
     let release = ctx.catalog.resolve(template, env.spec.values.as_ref())?;
+    let recover_revision = env
+        .annotations()
+        .get(RECOVER_REVISION)
+        .and_then(|v| v.parse().ok());
     stack::reconcile(
         ctx.client.clone(),
         namespace,
         CONTROL_NAMESPACE,
         release,
         generation,
+        recover_revision,
     )
     .await
 }

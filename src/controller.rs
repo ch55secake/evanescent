@@ -23,7 +23,7 @@ use kube::{
 use serde_json::json;
 use thiserror::Error;
 
-use crate::{budget, catalog::Catalog, diagnostics, expiry, stack};
+use crate::{budget, catalog::Catalog, diagnostics, expiry, isolation, stack};
 
 const CONTROL_NAMESPACE: &str = "evanescent-system";
 const FINALIZER: &str = "evanescent.caelurium.github.io/namespace-cleanup";
@@ -35,6 +35,7 @@ struct Context {
     client: Client,
     environments: Api<EphemeralEnvironment>,
     events: Recorder,
+    isolate_network: bool,
     namespaces: Api<Namespace>,
 }
 
@@ -56,7 +57,7 @@ enum ReconcileError {
     Expiry(#[from] expiry::Error),
 }
 
-pub async fn run(client: Client) {
+pub async fn run(client: Client, isolate_network: bool) {
     let ctx = Arc::new(Context {
         catalog: Api::namespaced(client.clone(), CONTROL_NAMESPACE),
         environments: Api::namespaced(client.clone(), CONTROL_NAMESPACE),
@@ -68,6 +69,7 @@ pub async fn run(client: Client) {
             },
         ),
         namespaces: Api::all(client.clone()),
+        isolate_network,
         client,
     });
 
@@ -127,7 +129,13 @@ async fn apply(env: &EphemeralEnvironment, ctx: &Context) -> Result<Action, Reco
             let ns = Namespace {
                 metadata: ObjectMeta {
                     name: Some(name.clone()),
-                    labels: Some(BTreeMap::from([(OWNER_LABEL.to_owned(), uid.to_owned())])),
+                    labels: Some(BTreeMap::from([
+                        (OWNER_LABEL.into(), uid.into()),
+                        (
+                            "pod-security.kubernetes.io/enforce".into(),
+                            "baseline".into(),
+                        ),
+                    ])),
                     ..ObjectMeta::default()
                 },
                 ..Namespace::default()
@@ -138,6 +146,9 @@ async fn apply(env: &EphemeralEnvironment, ctx: &Context) -> Result<Action, Reco
     }
 
     budget::ensure(ctx.client.clone(), &name).await?;
+    if ctx.isolate_network {
+        isolation::ensure(ctx.client.clone(), &name).await?;
+    }
 
     let current = env
         .status

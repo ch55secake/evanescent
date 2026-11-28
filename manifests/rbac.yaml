@@ -109,18 +109,24 @@ spec:
         operations: [CREATE]
         resources: [limitranges, resourcequotas]
         scope: Namespaced
+      - apiGroups: [networking.k8s.io]
+        apiVersions: [v1]
+        operations: [CREATE]
+        resources: [networkpolicies]
+        scope: Namespaced
   matchConditions:
     - name: controller
       expression: "request.userInfo.username == 'system:serviceaccount:evanescent-system:evanescent'"
   validations:
     - expression: >-
-        object.metadata.name == 'evanescent' &&
+        object.metadata.name ==
+          (request.resource.resource == 'networkpolicies' ? 'evanescent-isolation' : 'evanescent') &&
         namespaceObject != null &&
         has(namespaceObject.metadata.labels) &&
         'evanescent.caelurium.github.io/environment-uid' in namespaceObject.metadata.labels &&
         request.namespace == 'evanescent-' +
           namespaceObject.metadata.labels['evanescent.caelurium.github.io/environment-uid']
-      message: Evanescent can create a budget only inside its workload namespaces.
+      message: Evanescent can create budgets and isolation policies only inside its workload namespaces.
 ---
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicyBinding
@@ -200,6 +206,13 @@ rules:
   - apiGroups: [""]
     resources: [limitranges, resourcequotas]
     resourceNames: [evanescent]
+    verbs: [get]
+  - apiGroups: [networking.k8s.io]
+    resources: [networkpolicies]
+    verbs: [create]
+  - apiGroups: [networking.k8s.io]
+    resources: [networkpolicies]
+    resourceNames: [evanescent-isolation]
     verbs: [get]
   - apiGroups: [rbac.authorization.k8s.io]
     resources: [rolebindings]

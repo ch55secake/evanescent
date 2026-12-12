@@ -6,6 +6,7 @@ mod expiry;
 mod helm;
 mod isolation;
 mod leader;
+mod metrics;
 mod routes;
 mod stack;
 
@@ -19,6 +20,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     let client = kube::Client::try_default().await?;
     let leases = kube::Api::namespaced(client.clone(), "evanescent-system");
-    leader::run(leases, &identity, controller::run(client, isolate_network)).await?;
+    tokio::select! {
+        result = leader::run(leases, &identity, controller::run(client, isolate_network)) => result?,
+        result = metrics::serve() => result?,
+    }
     Ok(())
 }

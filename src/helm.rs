@@ -103,7 +103,9 @@ pub async fn deploy(
         SOURCE_LABEL,
     ];
     args.extend_from_slice(extra_args);
+    let timer = crate::metrics::DEPLOYMENT.start_timer();
     let output = run("upgrade", namespace, &args, RELEASE_TIMEOUT).await?;
+    timer.observe_duration();
     succeeded("upgrade", output)?;
     match release_action(latest_release(namespace).await?.as_ref(), desired) {
         ReleaseAction::Keep(revision) => Ok(revision),

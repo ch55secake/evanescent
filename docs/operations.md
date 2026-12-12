@@ -7,6 +7,32 @@ Installation needs cluster-admin access and a cluster that supports
 `ValidatingAdmissionPolicy`. CI tests against Kubernetes 1.37. If you still
 have requests from the bundled Postgres demo, [drain or migrate them first](#upgrade-from-the-postgres-demo).
 
+### Install with Helm
+
+For a fresh cluster, run this from a checkout containing `charts/evanescent`.
+Set `IMAGE` to the operator image built from that revision. The chart defaults
+to `evanescent:dev` for local clusters with the image preloaded.
+
+```sh
+helm install evanescent ./charts/evanescent \
+  --namespace evanescent-system --create-namespace \
+  --set-string "image=${IMAGE:?set IMAGE to the operator image}" --wait
+```
+
+Install once per cluster. The control namespace is fixed. Use `--set replicas=2`
+for a standby, `--set 'imagePullSecrets[0].name=registry'` for an existing pull
+secret, or `--set networkIsolation=true` after configuring
+[ingress access](shared-clusters.md). Register [approved charts](charts.md)
+separately.
+
+Helm leaves CRDs in place on upgrade and uninstall. Apply the new
+`manifests/ephemeralenvironments.crd.yaml` before `helm upgrade` and pass
+the updated image and desired settings. Before running
+`helm uninstall evanescent -n evanescent-system`, delete all environment
+requests and wait for their namespaces to disappear.
+
+### Install with kubectl
+
 Check that `kubectl` points to the intended cluster, then install the CRD and RBAC:
 
 ```sh

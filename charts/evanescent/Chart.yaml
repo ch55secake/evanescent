@@ -1,0 +1,5 @@
+apiVersion: v2
+name: evanescent
+description: Kubernetes operator for ephemeral application environments
+version: 0.1.0
+kubeVersion: ">=1.30.0-0"

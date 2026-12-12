@@ -219,6 +219,14 @@ kubectl -n "$namespace" rollout status deployment/web --timeout=90s
 [[ "$(kubectl -n "$namespace" get deployment/web -o jsonpath='{.spec.template.spec.containers[0].env[?(@.name=="WEB_MESSAGE")].value}')" == preview ]]
 uid="$(kubectl -n "$namespace" get deployment/web -o jsonpath='{.metadata.uid}')"
 
+# Scrape before failover resets the process counters.
+pod="$(env_kubectl get pod -l "$selector" -o jsonpath='{.items[0].metadata.name}')"
+kubectl get --raw "/api/v1/namespaces/$system_namespace/pods/$pod:9090/proxy/metrics" > "$workdir/metrics"
+grep -x 'evanescent_active_environments 1' "$workdir/metrics"
+grep -Ex 'evanescent_reconcile_failures_total [1-9][0-9]*' "$workdir/metrics"
+grep -Ex 'evanescent_cleanups_total [1-9][0-9]*' "$workdir/metrics"
+grep -x 'evanescent_deployment_duration_seconds_count 1' "$workdir/metrics"
+
 # Clear status so the new operator pod must recover it from the same release.
 namespace_uid="$(kubectl get namespace "$namespace" -o jsonpath='{.metadata.uid}')"
 holder="$(env_kubectl get lease evanescent-controller -o jsonpath='{.spec.holderIdentity}')"

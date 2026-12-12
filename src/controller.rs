@@ -23,7 +23,7 @@ use kube::{
 use serde_json::json;
 use thiserror::Error;
 
-use crate::{budget, catalog::Catalog, diagnostics, expiry, isolation, stack};
+use crate::{budget, catalog::Catalog, diagnostics, expiry, isolation, metrics, stack};
 
 const CONTROL_NAMESPACE: &str = "evanescent-system";
 const FINALIZER: &str = "evanescent.caelurium.github.io/namespace-cleanup";
@@ -77,7 +77,9 @@ pub async fn run(client: Client, isolate_network: bool) {
         namespace = CONTROL_NAMESPACE,
         "watching ephemeral environments"
     );
-    Controller::new(ctx.environments.clone(), watcher::Config::default())
+    let controller = Controller::new(ctx.environments.clone(), watcher::Config::default());
+    metrics::watch(controller.store());
+    controller
         .with_config(Config::default().concurrency(4))
         .shutdown_on_signal()
         .run(reconcile, error_policy, ctx)
@@ -96,13 +98,19 @@ async fn reconcile(
     env: Arc<EphemeralEnvironment>,
     ctx: Arc<Context>,
 ) -> Result<Action, finalizer::Error<ReconcileError>> {
-    finalizer(&ctx.environments, FINALIZER, env, |event| async {
+    let finalizing = env.metadata.deletion_timestamp.is_some()
+        && env.finalizers().iter().any(|name| name == FINALIZER);
+    let action = finalizer(&ctx.environments, FINALIZER, env, |event| async {
         match event {
             Event::Apply(env) => apply(&env, &ctx).await,
             Event::Cleanup(env) => cleanup(&env, &ctx).await,
         }
     })
-    .await
+    .await?;
+    if finalizing {
+        metrics::CLEANUPS.inc();
+    }
+    Ok(action)
 }
 
 async fn apply(env: &EphemeralEnvironment, ctx: &Context) -> Result<Action, ReconcileError> {
@@ -337,6 +345,7 @@ fn error_policy(
         return Action::requeue(Duration::from_secs(2));
     }
 
+    metrics::FAILURES.inc();
     tracing::warn!(environment = env.name_any(), %error, "reconciliation failed");
     Action::requeue(Duration::from_secs(5))
 }

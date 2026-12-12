@@ -24,6 +24,9 @@ spec:
         - name: evanescent
           image: evanescent:dev
           imagePullPolicy: IfNotPresent
+          ports:
+            - name: metrics
+              containerPort: 9090
           env:
             - name: EVANESCENT_POD_UID
               valueFrom:

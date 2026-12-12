@@ -1,5 +1,29 @@
 # Operate Evanescent
 
+## Prometheus metrics
+
+Scrape `GET /metrics` on each operator pod's named `metrics` port (9090).
+The endpoint is unauthenticated; keep access internal to the cluster.
+For a local scrape of a single replica:
+
+```sh
+kubectl -n evanescent-system port-forward deployment/evanescent 9090:9090
+# In another terminal:
+curl -fsS localhost:9090/metrics
+```
+
+| Metric | Meaning |
+| --- | --- |
+| `evanescent_active_environments` | Requests in the leader's watch cache excluding terminating requests, regardless of readiness. Standbys report zero. |
+| `evanescent_reconcile_failures_total` | Failed reconciliation attempts, including retries, excluding expected namespace deletion waits. |
+| `evanescent_deployment_duration_seconds` | Histogram of Helm install and upgrade command times, including failures but excluding no-op checks. |
+| `evanescent_cleanups_total` | Successful cleanup finalizer removals, including requests whose namespace was already absent. |
+
+Use `max` across replicas for the active count. Counters reset on restart;
+apply `rate` per pod before summing across replicas. For example, the
+95th percentile deployment duration over an hour in one cluster is
+`histogram_quantile(0.95, sum by (le) (rate(evanescent_deployment_duration_seconds_bucket[1h])))`.
+
 ## Install
 
 Use the image and manifests from the same [release](https://github.com/ch55secake/evanescent/releases).

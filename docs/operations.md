@@ -33,8 +33,13 @@ kubectl set image --local -f manifests/deployment.yaml \
 kubectl -n evanescent-system rollout status deployment/evanescent --timeout=90s
 ```
 
-Run one controller replica; there is no leader election. Delete all environment
-requests and wait for cleanup before uninstalling the operator.
+Controller replicas elect a leader using the `evanescent-controller` Lease.
+Apply the updated RBAC manifests before upgrading from a release without leader
+election, and do not delete the Lease while controllers are running. To run a
+standby, scale the Deployment to two replicas. Only the leader reconciles;
+failover can take about 24 seconds after the last observed renewal.
+
+Delete all environment requests and wait for cleanup before uninstalling the operator.
 
 ## Install locally with kind
 
@@ -56,6 +61,8 @@ kubectl apply -f examples/ephemeral-environment.yaml
 Remove the local cluster with `kind delete cluster --name evanescent --kubeconfig ./kind.kubeconfig`.
 
 ## Ingress
+
+For a shared cluster, see [tenant access and pod isolation](shared-clusters.md).
 
 Charts own their `networking.k8s.io/v1` Ingress resources. Install an ingress
 controller and choose the class and domain in the `evanescent-ingresses` policy

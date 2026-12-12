@@ -1,17 +1,21 @@
-use std::{collections::BTreeMap, env};
+use std::collections::BTreeMap;
 
 use evanescent::environment::ChartValues;
+use k8s_openapi::api::core::v1::ConfigMap;
+use kube::Api;
 use serde::Deserialize;
 use serde_json::json;
 use thiserror::Error;
 
-const CATALOG_ENV: &str = "EVANESCENT_CHART_CATALOG";
+const CATALOG_NAME: &str = "evanescent-chart-catalog";
 
 #[derive(Debug, Error)]
 pub enum Error {
-    #[error("cannot read {CATALOG_ENV}")]
-    Environment(#[source] env::VarError),
-    #[error("invalid JSON in {CATALOG_ENV}")]
+    #[error("cannot read the chart catalog ConfigMap")]
+    Kubernetes(#[from] kube::Error),
+    #[error("chart catalog ConfigMap has no catalog.json key")]
+    MissingKey,
+    #[error("invalid JSON in catalog.json")]
     Json(#[source] serde_json::Error),
     #[error("a chart catalog entry has an invalid reference or value rule")]
     InvalidEntry,
@@ -35,6 +39,8 @@ struct Template {
     image_repositories: BTreeMap<String, String>,
     #[serde(default)]
     replica_limits: BTreeMap<String, i32>,
+    #[serde(default)]
+    string_choices: BTreeMap<String, Vec<String>>,
 }
 
 pub struct Release<'a> {
@@ -45,12 +51,16 @@ pub struct Release<'a> {
 }
 
 impl Catalog {
-    pub fn from_env() -> Result<Self, Error> {
-        match env::var(CATALOG_ENV) {
-            Ok(source) => Self::parse(&source),
-            Err(env::VarError::NotPresent) => Ok(Self::default()),
-            Err(error) => Err(Error::Environment(error)),
-        }
+    pub async fn load(configmaps: &Api<ConfigMap>) -> Result<Self, Error> {
+        let Some(configmap) = configmaps.get_opt(CATALOG_NAME).await? else {
+            return Ok(Self::default());
+        };
+        let source = configmap
+            .data
+            .as_ref()
+            .and_then(|data| data.get("catalog.json"))
+            .ok_or(Error::MissingKey)?;
+        Self::parse(source)
     }
 
     fn parse(source: &str) -> Result<Self, Error> {
@@ -60,10 +70,12 @@ impl Catalog {
                 .image_repositories
                 .keys()
                 .chain(template.replica_limits.keys())
+                .chain(template.string_choices.keys())
                 .collect::<Vec<_>>();
             if !valid_oci_chart(&template.chart)
                 || keys.iter().any(|key| !valid_key(key))
                 || template.replica_limits.values().any(|limit| *limit < 0)
+                || template.string_choices.values().any(Vec::is_empty)
                 || keys.iter().enumerate().any(|(index, key)| {
                     keys[index + 1..].iter().any(|other| {
                         key == other
@@ -103,6 +115,16 @@ impl Catalog {
                     return Err(Error::UnapprovedValue);
                 }
                 overrides.push(format!("{key}={count}"));
+            }
+            for (key, value) in &values.strings {
+                if !template
+                    .string_choices
+                    .get(key)
+                    .is_some_and(|allowed| allowed.contains(value))
+                {
+                    return Err(Error::UnapprovedValue);
+                }
+                overrides.push(format!("{key}={}", json!(value)));
             }
         }
         let description = format!("evanescent/oci/{}", json!([template.chart, overrides]));
@@ -185,6 +207,7 @@ mod tests {
         let mut values = ChartValues {
             images: BTreeMap::from([("app.image".into(), image.clone())]),
             replicas: BTreeMap::from([("app.replicas".into(), 2)]),
+            strings: BTreeMap::new(),
         };
         let release = catalog.resolve("demo", Some(&values)).unwrap();
         assert_eq!(
@@ -210,6 +233,28 @@ mod tests {
             "app.image".into(),
             format!("other.example.com/demo@{DIGEST}"),
         );
+        assert!(catalog.resolve("demo", Some(&values)).is_err());
+    }
+
+    #[test]
+    fn string_overrides_are_exact_choices_and_are_json_encoded() {
+        let catalog = Catalog::parse(
+            &json!({"demo": {
+                "chart": format!("oci://example.com/charts/demo@{DIGEST}"),
+                "stringChoices": {"app.mode": ["blue, green"]}
+            }})
+            .to_string(),
+        )
+        .unwrap();
+        let mut values = ChartValues {
+            strings: BTreeMap::from([("app.mode".into(), "blue, green".into())]),
+            ..ChartValues::default()
+        };
+        assert_eq!(
+            catalog.resolve("demo", Some(&values)).unwrap().overrides,
+            [r#"app.mode="blue, green""#]
+        );
+        values.strings.insert("app.mode".into(), "red".into());
         assert!(catalog.resolve("demo", Some(&values)).is_err());
     }
 }

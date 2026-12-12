@@ -125,12 +125,16 @@ spec:
   templateRef: $2
 EOF
 }
-tenant_request repo-123-pr-42 web
-if denial="$(tenant_request repo-999-pr-42 web 2>&1)"; then
-  printf 'Accepted a request for a different repository\n' >&2
-  exit 1
-fi
+# Admission bindings propagate asynchronously. Probe with a dry run until
+# the API server returns the specific policy denial, not just an RBAC error.
+for ((attempt = 0; attempt < 30; attempt++)); do
+  if ! denial="$(tenant_request repo-999-pr-42 web 2>&1)"; then
+    break
+  fi
+  sleep 1
+done
 grep -F 'Preview accounts may manage only requests for their repository.' <<<"$denial"
+tenant_request repo-123-pr-42 web
 if denial="$(tenant_request repo-123-pr-42 other 2>&1)"; then
   printf 'Accepted an unapproved template for the repository\n' >&2
   exit 1

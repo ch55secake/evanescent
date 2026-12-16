@@ -1,5 +1,9 @@
 # GitHub PR previews
 
+For a complete caller repository, copy the [example web app](../examples/preview-app)
+including its `.github` directory. It builds the PR head, publishes to GHCR,
+and passes the immutable digest to the workflow below.
+
 The reusable [PR preview workflow](../.github/workflows/pr-preview.yml)
 applies one environment per repository and PR number, waits for that request
 generation to pass Helm's checks, and updates one bot comment with the Ingress

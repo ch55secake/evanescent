@@ -1,0 +1,55 @@
+name: Web preview
+
+on:
+  workflow_dispatch:
+  pull_request:
+    types: [opened, synchronize, reopened, closed]
+
+permissions: {}
+
+jobs:
+  build:
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.action != 'closed' &&
+       github.event.pull_request.head.repo.id == github.event.repository.id)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      image: ${{ steps.publish.outputs.image }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - id: publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          repository="ghcr.io/${GITHUB_REPOSITORY,,}"
+          revision="$(git rev-parse HEAD)"
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker buildx build --push --tag "$repository:$revision" \
+            --build-arg "REVISION=$revision" --metadata-file "$RUNNER_TEMP/build.json" .
+          digest="$(jq -er '."containerimage.digest"' "$RUNNER_TEMP/build.json")"
+          [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
+          echo "image=$repository@$digest" >> "$GITHUB_OUTPUT"
+
+  preview:
+    needs: build
+    if: >-
+      always() && github.event_name == 'pull_request' &&
+      github.event.pull_request.head.repo.id == github.event.repository.id &&
+      (github.event.action == 'closed' || needs.build.result == 'success')
+    permissions:
+      pull-requests: write
+    uses: ch55secake/evanescent/.github/workflows/pr-preview.yml@28f21948b8b912ff43500f38fa7796b34e4b2fca
+    with:
+      template: web
+      image: ${{ needs.build.outputs.image }}
+      health_domain: ${{ vars.PREVIEW_DOMAIN }}
+    secrets:
+      preview_kubeconfig: ${{ secrets.PREVIEW_KUBECONFIG }}

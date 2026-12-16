@@ -1,0 +1,5 @@
+# Use the operator image built from the same revision as the chart.
+image: evanescent:dev
+replicas: 1
+networkIsolation: false
+imagePullSecrets: []

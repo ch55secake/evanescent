@@ -83,12 +83,14 @@ docker build --tag "$image" .
 kind create cluster --name "$cluster" --kubeconfig "$KUBECONFIG" --wait 120s \
   --image kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5
 kind load docker-image "$image" --name "$cluster"
-kubectl apply -f manifests/ephemeralenvironments.crd.yaml -f manifests/rbac.yaml
+# Use the bundled client for both operator installation and the OCI round trip.
+docker run --rm --entrypoint cat "$image" /usr/local/bin/helm > "$workdir/helm"
+chmod +x "$workdir/helm"
+"$workdir/helm" install evanescent charts/evanescent \
+  --namespace "$system_namespace" --create-namespace \
+  --set-string "image=$image" --set networkIsolation=true
 kubectl wait --for=condition=Established --timeout=60s crd/ephemeralenvironments.evanescent.caelurium.github.io
 kubectl apply -f manifests/optional/preview-tenants.yaml
-kubectl set image --local -f manifests/deployment.yaml "evanescent=$image" -o yaml |
-  kubectl set env --local -f - EVANESCENT_NETWORK_ISOLATION=true -o yaml |
-  kubectl apply -f -
 env_kubectl rollout status "$deployment" --timeout=90s
 
 helm_version="$(env_kubectl exec "$deployment" -- helm version --template '{{.Version}}')"
@@ -123,12 +125,16 @@ spec:
   templateRef: $2
 EOF
 }
-tenant_request repo-123-pr-42 web
-if denial="$(tenant_request repo-999-pr-42 web 2>&1)"; then
-  printf 'Accepted a request for a different repository\n' >&2
-  exit 1
-fi
+# Admission bindings propagate asynchronously. Probe with a dry run until
+# the API server returns the specific policy denial, not just an RBAC error.
+for ((attempt = 0; attempt < 30; attempt++)); do
+  if ! denial="$(tenant_request repo-999-pr-42 web 2>&1)"; then
+    break
+  fi
+  sleep 1
+done
 grep -F 'Preview accounts may manage only requests for their repository.' <<<"$denial"
+tenant_request repo-123-pr-42 web
 if denial="$(tenant_request repo-123-pr-42 other 2>&1)"; then
   printf 'Accepted an unapproved template for the repository\n' >&2
   exit 1
@@ -170,9 +176,6 @@ env_kubectl expose "$registry" --port=5000
 env_kubectl rollout status "$registry" --timeout=90s
 port_forward 5000 -n "$system_namespace" service/smoke-registry
 
-# Use the exact Helm client shipped in the image for the OCI round trip.
-env_kubectl exec "$deployment" -- cat /usr/local/bin/helm > "$workdir/helm"
-chmod +x "$workdir/helm"
 "$workdir/helm" package scripts/fixtures/web --destination "$workdir"
 push_output="$("$workdir/helm" push --plain-http "$workdir/web-0.2.1.tgz" \
   "oci://127.0.0.1:$forwarded_port/smoke" 2>&1)"

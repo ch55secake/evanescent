@@ -67,9 +67,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         run: |
-          version="$(jq -er '."." | strings' .release-please-manifest.json)"
+          version=$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["package"]["version"])')
           if [[ ! "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ || "$TAG" != "v$version" ]]; then
-            echo "::error::Release tag must match the version in .release-please-manifest.json."
+            echo "::error::Release tag must match the version in Cargo.toml."
             exit 1
           fi
           test "$(git rev-parse HEAD)" = "$COMMIT"

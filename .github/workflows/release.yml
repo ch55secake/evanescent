@@ -16,45 +16,44 @@ jobs:
   checks:
     uses: ./.github/workflows/ci.yml
 
-  release:
-    name: Prepare or publish release
+  version:
+    name: Conflux release PR
     if: github.ref == 'refs/heads/main'
     needs: checks
-    runs-on: ubuntu-latest
     permissions:
       contents: write
       pull-requests: write
-      issues: write
-    outputs:
-      tag: ${{ steps.please.outputs.tag_name }}
-      commit: ${{ steps.please.outputs.sha }}
-    steps:
-      - name: Update release PR or prepare a draft
-        id: please
-        uses: googleapis/release-please-action@5c625bfb5d1ff62eadeeb3772007f7f66fdcf071 # v4
-        with:
-          token: ${{ github.token }}
-          config-file: release-please-config.json
-          manifest-file: .release-please-manifest.json
+    uses: ch55secake/conflux/.github/workflows/propose.yml@b78e35e27eca1f937d1faac5d29946ae53476430
+    with:
+      cargo: true
 
-      - name: Publish the source release through Conflux
-        if: steps.please.outputs.release_created == 'true'
-        uses: ch55secake/conflux@186b840c2b20c55af2e2f1f89441bd5905d24cf5
+  release:
+    needs: version
+    if: needs.version.outputs.tag != ''
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
         with:
-          tag: ${{ steps.please.outputs.tag_name }}
-          commit: ${{ steps.please.outputs.sha }}
+          persist-credentials: false
+      - name: Publish the source release through Conflux
+        uses: ch55secake/conflux@b78e35e27eca1f937d1faac5d29946ae53476430
+        with:
+          tag: ${{ needs.version.outputs.tag }}
+          changelog: 'true'
           source-only: 'true'
           publish: 'true'
           create-tag: 'true'
 
   # GITHUB_TOKEN publication does not trigger a second release event workflow.
   image:
-    needs: release
-    if: needs.release.outputs.tag != '' && !contains(needs.release.outputs.tag, '-')
+    needs: [version, release]
+    if: needs.version.outputs.tag != '' && !contains(needs.version.outputs.tag, '-')
     permissions:
       contents: read
       packages: write
     uses: ./.github/workflows/operator-image.yml
     with:
-      tag: ${{ needs.release.outputs.tag }}
-      commit: ${{ needs.release.outputs.commit }}
+      tag: ${{ needs.version.outputs.tag }}
+      commit: ${{ github.sha }}

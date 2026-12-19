@@ -1,5 +1,21 @@
 # Changelog
 
+## [0.9.0](https://github.com/ch55secake/evanescent/compare/v0.8.0...v0.9.0)
+
+### Features
+
+- expose controller and Helm metrics for Prometheus
+- optionally check preview routes from CI
+- add tenant and workload safeguards for shared clusters
+- reload chart approvals without restarting
+- elect a controller leader and recover pending upgrades
+- automate trusted GitHub pull request previews
+- report preview routes and reconciliation events
+
+### Fixes and maintenance
+
+- **release:** use the repository token and call image publication at the release commit
+
 ## [0.8.0](https://github.com/caelurium/evanescent/compare/v0.7.0...v0.8.0) (2026-11-28)
 
 

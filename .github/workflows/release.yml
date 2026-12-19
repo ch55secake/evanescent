@@ -28,10 +28,22 @@ jobs:
         if: env.RELEASE_PLEASE_TOKEN == ''
         run: echo "::notice::Release Please skipped because RELEASE_PLEASE_TOKEN is not configured."
 
-      - name: Update release PR or publish a merged release
+      - name: Update release PR or prepare a draft
+        id: please
         if: env.RELEASE_PLEASE_TOKEN != ''
         uses: googleapis/release-please-action@5c625bfb5d1ff62eadeeb3772007f7f66fdcf071 # v4
         with:
           token: ${{ env.RELEASE_PLEASE_TOKEN }}
           config-file: release-please-config.json
           manifest-file: .release-please-manifest.json
+
+      - name: Publish the source release through Conflux
+        if: steps.please.outputs.release_created == 'true'
+        uses: ch55secake/conflux@186b840c2b20c55af2e2f1f89441bd5905d24cf5
+        with:
+          tag: ${{ steps.please.outputs.tag_name }}
+          commit: ${{ steps.please.outputs.sha }}
+          source-only: 'true'
+          publish: 'true'
+          create-tag: 'true'
+          token: ${{ secrets.RELEASE_PLEASE_TOKEN }}

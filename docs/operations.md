@@ -133,10 +133,11 @@ it. Use a new request for the replacement chart.
 
 ## Releases
 
-Release Please reads Conventional Commits and opens a release PR using the
-`RELEASE_PLEASE_TOKEN` Actions secret, which needs access to this repository.
-Merging that PR publishes a GitHub release and triggers the **Operator image**
-workflow. It publishes Linux AMD64 and ARM64 images to
+Conflux reads Conventional Commits and opens a release PR updating the
+Cargo version, lockfile and changelog. If prompted on the PR, approve the CI
+workflows. After the PR merges, Conflux publishes the source
+release and the release workflow calls **Operator image** at the same commit.
+It publishes Linux AMD64 and ARM64 images to
 `ghcr.io/<owner>/evanescent` under the release tag, not `latest`. Rerun the
 workflow for that release if image publication fails.
 

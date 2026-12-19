@@ -16,22 +16,44 @@ jobs:
   checks:
     uses: ./.github/workflows/ci.yml
 
-  release:
-    name: Prepare or publish release
+  version:
+    name: Conflux release PR
     if: github.ref == 'refs/heads/main'
     needs: checks
-    runs-on: ubuntu-latest
-    env:
-      RELEASE_PLEASE_TOKEN: ${{ secrets.RELEASE_PLEASE_TOKEN }}
-    steps:
-      - name: Report missing release credentials
-        if: env.RELEASE_PLEASE_TOKEN == ''
-        run: echo "::notice::Release Please skipped because RELEASE_PLEASE_TOKEN is not configured."
+    permissions:
+      contents: write
+      pull-requests: write
+    uses: ch55secake/conflux/.github/workflows/propose.yml@b78e35e27eca1f937d1faac5d29946ae53476430
+    with:
+      cargo: true
 
-      - name: Update release PR or publish a merged release
-        if: env.RELEASE_PLEASE_TOKEN != ''
-        uses: googleapis/release-please-action@5c625bfb5d1ff62eadeeb3772007f7f66fdcf071 # v4
+  release:
+    needs: version
+    if: needs.version.outputs.tag != ''
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
         with:
-          token: ${{ env.RELEASE_PLEASE_TOKEN }}
-          config-file: release-please-config.json
-          manifest-file: .release-please-manifest.json
+          persist-credentials: false
+      - name: Publish the source release through Conflux
+        uses: ch55secake/conflux@b78e35e27eca1f937d1faac5d29946ae53476430
+        with:
+          tag: ${{ needs.version.outputs.tag }}
+          changelog: 'true'
+          source-only: 'true'
+          publish: 'true'
+          create-tag: 'true'
+
+  # GITHUB_TOKEN publication does not trigger a second release event workflow.
+  image:
+    needs: [version, release]
+    if: needs.version.outputs.tag != '' && !contains(needs.version.outputs.tag, '-')
+    permissions:
+      contents: read
+      packages: write
+    uses: ./.github/workflows/operator-image.yml
+    with:
+      tag: ${{ needs.version.outputs.tag }}
+      commit: ${{ github.sha }}

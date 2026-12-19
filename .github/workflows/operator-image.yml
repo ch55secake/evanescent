@@ -1,6 +1,14 @@
 name: Operator image
 
 on:
+  workflow_call:
+    inputs:
+      tag:
+        required: true
+        type: string
+      commit:
+        required: true
+        type: string
   pull_request:
     paths:
       - .github/workflows/operator-image.yml
@@ -35,32 +43,38 @@ jobs:
       - run: bash scripts/kind-smoke.sh
 
   publish:
-    if: github.event_name == 'release' && !github.event.release.prerelease
+    if: (github.event_name == 'release' && !github.event.release.prerelease) || (inputs.tag != '' && github.ref == 'refs/heads/main')
     runs-on: ubuntu-latest
     timeout-minutes: 45
     concurrency:
-      group: operator-image-${{ github.ref }}
+      group: operator-image-${{ inputs.tag || github.event.release.tag_name }}
       cancel-in-progress: false
     permissions:
       contents: read
       packages: write
+    env:
+      TAG: ${{ inputs.tag || github.event.release.tag_name }}
+      COMMIT: ${{ inputs.commit || github.sha }}
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: ${{ github.sha }}
+          ref: ${{ env.COMMIT }}
           fetch-depth: 0
           persist-credentials: false
       - name: Verify release source
         shell: bash
         env:
-          TAG: ${{ github.event.release.tag_name }}
+          GH_TOKEN: ${{ github.token }}
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         run: |
-          version="$(jq -er '."." | strings' .release-please-manifest.json)"
+          version=$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["package"]["version"])')
           if [[ ! "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ || "$TAG" != "v$version" ]]; then
-            echo "::error::Release tag must match the version in .release-please-manifest.json."
+            echo "::error::Release tag must match the version in Cargo.toml."
             exit 1
           fi
+          test "$(git rev-parse HEAD)" = "$COMMIT"
+          test "$(git rev-list -1 "refs/tags/$TAG")" = "$COMMIT"
+          gh release view "$TAG" --json isDraft,isPrerelease --jq '.isDraft or .isPrerelease' | grep -Fxq false
           if ! git merge-base --is-ancestor HEAD "origin/$DEFAULT_BRANCH"; then
             echo "::error::The release commit must be on the default branch."
             exit 1
@@ -80,8 +94,8 @@ jobs:
           context: .
           platforms: linux/amd64,linux/arm64
           push: true
-          tags: ghcr.io/${{ github.repository }}:${{ github.event.release.tag_name }}
+          tags: ghcr.io/${{ github.repository }}:${{ env.TAG }}
           labels: |
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
-            org.opencontainers.image.revision=${{ github.sha }}
-            org.opencontainers.image.version=${{ github.event.release.tag_name }}
+            org.opencontainers.image.revision=${{ env.COMMIT }}
+            org.opencontainers.image.version=${{ env.TAG }}

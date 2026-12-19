@@ -21,19 +21,19 @@ jobs:
     if: github.ref == 'refs/heads/main'
     needs: checks
     runs-on: ubuntu-latest
-    env:
-      RELEASE_PLEASE_TOKEN: ${{ secrets.RELEASE_PLEASE_TOKEN }}
+    permissions:
+      contents: write
+      pull-requests: write
+      issues: write
+    outputs:
+      tag: ${{ steps.please.outputs.tag_name }}
+      commit: ${{ steps.please.outputs.sha }}
     steps:
-      - name: Report missing release credentials
-        if: env.RELEASE_PLEASE_TOKEN == ''
-        run: echo "::notice::Release Please skipped because RELEASE_PLEASE_TOKEN is not configured."
-
       - name: Update release PR or prepare a draft
         id: please
-        if: env.RELEASE_PLEASE_TOKEN != ''
         uses: googleapis/release-please-action@5c625bfb5d1ff62eadeeb3772007f7f66fdcf071 # v4
         with:
-          token: ${{ env.RELEASE_PLEASE_TOKEN }}
+          token: ${{ github.token }}
           config-file: release-please-config.json
           manifest-file: .release-please-manifest.json
 
@@ -46,4 +46,15 @@ jobs:
           source-only: 'true'
           publish: 'true'
           create-tag: 'true'
-          token: ${{ secrets.RELEASE_PLEASE_TOKEN }}
+
+  # GITHUB_TOKEN publication does not trigger a second release event workflow.
+  image:
+    needs: release
+    if: needs.release.outputs.tag != '' && !contains(needs.release.outputs.tag, '-')
+    permissions:
+      contents: read
+      packages: write
+    uses: ./.github/workflows/operator-image.yml
+    with:
+      tag: ${{ needs.release.outputs.tag }}
+      commit: ${{ needs.release.outputs.commit }}

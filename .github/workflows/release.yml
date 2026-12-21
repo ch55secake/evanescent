@@ -23,7 +23,7 @@ jobs:
     permissions:
       contents: write
       pull-requests: write
-    uses: ch55secake/conflux/.github/workflows/propose.yml@b78e35e27eca1f937d1faac5d29946ae53476430
+    uses: ch55secake/conflux/.github/workflows/propose.yml@4126024ca79e6bde9128628c9603655a29005615
     with:
       cargo: true
 
@@ -33,12 +33,15 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      id-token: write
     steps:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
       - name: Publish the source release through Conflux
-        uses: ch55secake/conflux@b78e35e27eca1f937d1faac5d29946ae53476430
+        uses: ch55secake/conflux@4126024ca79e6bde9128628c9603655a29005615
+        env:
+          CONFLUX_RESONANCE_PROJECT: evanescent
         with:
           tag: ${{ needs.version.outputs.tag }}
           changelog: 'true'

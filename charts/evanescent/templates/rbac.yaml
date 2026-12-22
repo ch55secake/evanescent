@@ -1,0 +1,10 @@
+{{- if ne .Release.Namespace "evanescent-system" }}
+{{- fail "install with --namespace evanescent-system --create-namespace" }}
+{{- end }}
+{{- /* Helm creates the release namespace separately. */}}
+{{- range splitList "\n---\n" (.Files.Get "files/rbac.yaml") }}
+{{- if ne (fromYaml .).kind "Namespace" }}
+---
+{{ . }}
+{{- end }}
+{{- end }}

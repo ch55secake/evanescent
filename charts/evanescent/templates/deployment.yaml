@@ -1,0 +1,10 @@
+{{- $deployment := .Files.Get "files/deployment.yaml" | fromYaml -}}
+{{- $pod := $deployment.spec.template.spec -}}
+{{- $controller := first $pod.containers -}}
+{{- $_ := set $deployment.spec "replicas" .Values.replicas -}}
+{{- $_ := set $controller "image" (required "image is required" .Values.image) -}}
+{{- $_ := set $controller "env" (append $controller.env (dict "name" "EVANESCENT_NETWORK_ISOLATION" "value" (toString .Values.networkIsolation))) -}}
+{{- with .Values.imagePullSecrets -}}
+{{- $_ := set $pod "imagePullSecrets" . -}}
+{{- end -}}
+{{ toYaml $deployment }}
